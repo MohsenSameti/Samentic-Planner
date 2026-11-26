@@ -17,35 +17,68 @@ Every task gets a spec — including a one-line fix or a tiny config change. The
 Task request
      │
      ▼
-┌─────────────┐   user must approve or
-│   1. SPEC   │──►revise before proceeding
+┌─────────────┐   write spec to docs/specs/
+│   1. SPEC   │──►user must approve or revise
 └─────────────┘
      │ approved
      ▼
-┌─────────────┐
-│  2. PLAN    │──► phased, ordered task list
+┌─────────────┐   write plan to docs/plans/
+│  2. PLAN    │──►phased task list + verification
 └─────────────┘
      │ approved
      ▼
-  Implementation
+Implementation & Verification
+     │ complete
+     ▼
+Report / Notes in Spec
 ```
 
-Do not begin implementation until Gate 1 (spec approval) has passed. Do not consider the plan final until the user has seen it — but the plan can be presented immediately after spec approval in the same turn if the task is small enough that no separate confirmation round is needed. Use judgment: for a small task, "looks good, go ahead" can implicitly approve both the spec and the plan in one exchange. For a larger or higher-stakes task, treat them as two distinct checkpoints.
+Do not begin implementation until Gate 1 (spec approval) and Gate 2 (plan approval) have passed.
 
-## Step 0: Understabding
-ask user questions relentlessly one at a time util everything is known and unambigous. 
+---
 
-NEVER ask multipart questions, breake them to single consequtuve questions.
+## Step 0: Understanding & Clarification
 
-for each question provide your suggestion option with a short reason why.
+Before drafting the spec, ensure all ambiguities and core decisions are resolved.
 
-sacrifice grammer for conciseness.
+1. **Must-Ask Questions (Critical Blockers):**
+   - Ask questions one at a time until all critical requirements are clear.
+   - NEVER ask multipart questions; break them into single consecutive questions.
+   - For every question, state your suggested option with a short reason why.
+   - Sacrifice grammar for conciseness to keep interactions quick.
 
-## Step 1: Write the spec
+2. **Minor Implementation Questions (Assumptions & Defaults):**
+   - Once core requirements are understood, collect any minor technical or UI assumptions into **one batched list** (up to 10 at a time).
+   - For each item, state the decision, your recommended default, and a one-sentence rationale.
+   - Provide an approval shortcut at the end:  
+     *e.g. "Reply 'All good' to accept all defaults, or specify number(s) to override (e.g., 'Change #2 to X')."*
 
-Before touching any code, write a spec and save it into the project (see "Where to save" below). The spec explains the task, not the solution's code — no code blocks, just prose and structure.
+---
 
-### Spec template
+## Branch Naming & Issue Numbers
+
+Every task should be tracked with a sequential issue number so specs and branches can be read in chronological order:
+
+1. **Find Next Issue Number:**
+   - There will always be at least one spec in `docs/specs/`.
+   - Scan existing files in `docs/specs/` for the highest leading number before the first dash (e.g., `15-jalali-calendar-overflow-mobile.md` $\rightarrow$ highest is 15).
+   - Next number is `highest + 1` (e.g., `16`).
+
+2. **Branch Creation:**
+   - If not already on a numbered branch, create and switch to a new branch:
+     ```bash
+     git checkout -b <number>-<task-slug>
+     ```
+     *(task slug must be kebab-case, e.g., `16-fix-task-ordering`)*
+   - If already on a numbered branch, use that branch's number for the spec and plan files.
+
+---
+
+## Step 1: Write the Spec (Gate 1)
+
+Write the spec file to `docs/specs/<number>-<task-slug>.md`. The spec explains the task and requirements without code blocks.
+
+### Spec Template
 
 ```markdown
 # Spec: <short task name>
@@ -54,80 +87,101 @@ Before touching any code, write a spec and save it into the project (see "Where 
 One or two sentences: what outcome this task achieves and why it's needed.
 
 ## Current state
-What exists today that's relevant. Keep this brief — just enough for someone
-unfamiliar with the recent context to orient themselves.
+What exists today that's relevant. Keep this brief.
 
 ## What needs to change
 The concrete list of changes required. Be specific about files, components,
-endpoints, schemas, or behaviors — whatever the project's unit of change is.
+endpoints, schemas, or behaviors.
 - ...
 - ...
 
 ## Out of scope
-Things that might look related but this task will NOT do. This is as
-important as "in scope" — it prevents scope creep and sets expectations.
+Things that might look related but this task will NOT do. Sets expectations
+and prevents scope creep.
 
 ## Acceptance criteria
-How to know the task is done. Should be checkable, not vague — "the form
-validates email format and shows an inline error" not "the form works well."
+Checkable, objective conditions of satisfaction.
 ```
 
-Keep it tight. A spec for a small task might be 3-10 lines total across these sections — don't pad it, and don't force sections that don't apply. For a genuinely tiny task, "Goal," "What needs to change," and "Acceptance criteria" alone may be enough — but write those three, don't skip the spec entirely.
+Keep it tight. For genuinely tiny tasks, 3-10 lines total covering Goal, What needs to change, and Acceptance criteria is sufficient.
 
-### Where to save the spec
+### Present Spec and Pause
+Write the file, output its file link and a concise summary to the user, and pause:
+> *"I have written the spec to [docs/specs/<number>-<task-slug>.md](...). Please review and let me know if this looks good or if anything should change before I create the plan."*
 
-Save the spec in the `docs/specs` directory:
-- filename should be `<brancgName>-<task-slug>.md`
-  - branchName is a numeric number before the first dash(-) in the git branch name.
-  - task slug should be kebab-case
+Do not proceed to write the plan until the user approves the spec.
 
-### Present it and stop
+---
 
-Before writing the spec, show it to the user and explicitly ask them to confirm before you proceed — do not continue to the plan or to code in the same turn. Phrase it plainly, e.g. "Here's the spec — let me know if this looks right or if anything should change before I plan the implementation." If the user pushes back or asks for changes, revise the spec and ask again. Only move to writing once the user gives a clear go-ahead. then move on to create the plan
+## Step 2: Write the Implementation Plan (Gate 2)
 
-## Step 2: Write the implementation plan
+Once the spec is approved, break the work into an ordered, phased task list and save it to `docs/plans/<number>-<task-slug>.md` (note: `docs/plans/` is gitignored).
 
-Once the spec is approved, break it into an ordered, phased task list. This is where the "what" from the spec becomes a "how" and "in what order," without yet being the code itself.
-
-### Plan template
+### Plan Template
 
 ```markdown
 # Implementation Plan: <short task name>
-(references Spec: <path to spec file>)
+(references Spec: docs/specs/<number>-<task-slug>.md)
 
-## Phase 1: <name — the smallest independently-valuable slice>
-- [ ] Task
-- [ ] Task
+## Phase 1: <name — smallest independently-valuable slice>
+- [ ] Task 1
+- [ ] Task 2
 Why this phase is first / what it unblocks.
 
 ## Phase 2: <name>
-- [ ] Task
-- [ ] Task
+- [ ] Task 1
+- [ ] Task 2
 
-## Phase 3: <name>
-...
+## Phase N: Verification & Quality Checks
+- [ ] Responsive design check (mobile, tablet, desktop layouts)
+- [ ] TypeScript strictness check (no implicit `any`, type check passes)
+- [ ] Run test suite per `docs/TESTING.md`
+- [ ] Project build check (`npm run build`)
 ```
 
-Guidance for breaking work into phases:
-- Order by dependency, not by convenience — a phase should not require work from a later phase to be testable or reviewable.
-- Each phase should leave the project in a working state if possible. Prefer several small, verifiable phases over one large one.
-- If the task is genuinely small (a handful of related edits with no natural seams), a single phase is fine — don't invent artificial phases just to have more than one. Say so plainly: "this is small enough for a single phase."
-- Note any phase that depends on a decision or input still pending from the user.
+Guidance:
+- Order phases by dependency, leaving the project in a working state at each step.
+- Include the **Verification & Quality Checks** phase to ensure compliance with project rules (`AGENTS.md` and `docs/TESTING.md`).
 
-### Where to save the plan
+### Present Plan and Pause
+Write the plan file, present the phases and file link to the user, and pause:
+> *"Implementation plan saved to [docs/plans/<number>-<task-slug>.md](...). Ready to proceed with Phase 1, or would you like any adjustments?"*
 
-Save the plan in `docs/plans/` directory with the same name as the spec.
+Do not begin writing code until the user confirms the plan.
 
-### Present it, then proceed
+---
 
-Share the plan with the user and pause for explicit confirmation before starting the first phase.
+## Step 3: Execution, Drift & Spec Invalidation
 
-As you complete each phase, check off its tasks in the plan file and briefly note completion before moving to the next phase — this keeps the plan file useful as a live progress record, especially if the work spans multiple sessions.
+1. **Live Checklist:** As tasks and phases complete, check them off in `docs/plans/<number>-<task-slug>.md` (`- [x]`).
+2. **Plan Drift / Discovery:** If technical discoveries require reordering or adding tasks during implementation, update the plan file and notify the user before deviating.
+3. **Spec Invalidation (When the Spec is Wrong):**
+   - If an assumption or requirement in the spec turns out to be unworkable or incorrect during implementation, **pause immediately** — never silently contradict the spec.
+   - Explain the discovery and propose the revised approach to the user.
+   - Once agreed, add an `## Amendments` section directly to the spec file in `docs/specs/` documenting what changed and why.
+   - Update the plan file accordingly and proceed.
 
-## Edge cases
+---
 
-- **Small or seemingly obvious tasks**: still write a spec — just a short one (see above). Don't self-select out of the workflow because a task looks trivial; that judgment call is exactly what this skill exists to remove.
-- **User explicitly says to skip planning for this request** ("just do it," "no need for a spec this time"): respect that for the current request, but still briefly state your understanding of the task in a sentence or two before proceeding, so a misunderstanding surfaces immediately rather than after the work is done. This is a one-off exception the user grants per-request, not a standing default.
-- **Mid-task scope change**: if the user asks for something that goes beyond the approved spec while you're implementing, pause, note that this expands scope, and ask whether to fold it into the current spec/plan or treat it as a follow-up task.
-- **No obvious place to save files** (e.g. a conversational task with no project directory): keep the spec and plan in the conversation itself rather than forcing a file to exist.
+## Step 4: Verification & Persistent Report
 
+Once all implementation phases are complete:
+
+1. **Run Verification:** Execute all verification tasks (responsive testing, strict typing, tests per `docs/TESTING.md`, and project build).
+2. **Post-Implementation Report:** Because `docs/plans/` is gitignored, append an `## Implementation Notes & Decisions` section to the bottom of the spec in `docs/specs/<number>-<task-slug>.md`:
+   ```markdown
+   ## Implementation Notes & Decisions
+   *(Document key technical decisions, trade-offs, and discoveries made during implementation. Do not repeat what is already in the spec body.)*
+   - **Decision:** ...
+   - **Discovery:** ...
+   ```
+   This ensures critical architectural context and rationale survive permanently in git history alongside the spec.
+
+---
+
+## Edge Cases
+
+- **Small or seemingly obvious tasks:** Still write a spec — keep it short (3-10 lines).
+- **User explicitly says to skip planning for this request:** State your understanding in 1-2 sentences to catch any immediate misunderstandings, then proceed. This is a one-off exception per request, not a standing default.
+- **Mid-task scope change from user:** Pause, note that it expands scope, and ask whether to fold it into an amended spec/plan or make it a follow-up task.
+- **No project directory:** Keep the spec and plan directly in the conversation context.
