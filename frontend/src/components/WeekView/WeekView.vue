@@ -29,6 +29,8 @@ const props = defineProps<{
   dayNotes: DayNote[]
   /** 'all' or a project id; tasks outside the selected project are hidden. */
   selectedProject: string
+  /** Last project id chosen in inline quick-add when filter is 'all'. */
+  quickAddLastProjectId?: string
   /** Which calendar the UI renders. Affects display only — storage
    *  stays Gregorian ISO. */
   calendar: Calendar
@@ -469,6 +471,9 @@ watch(
       :is-past="day.isPast"
       :tasks="tasksForDay(day.date)"
       :projects="projectsMap"
+      :projects-list="projects"
+      :selected-project="selectedProject"
+      :quick-add-last-project-id="quickAddLastProjectId"
       :properties="properties"
       :property-values="propertyValues"
       :day-note-value="noteForDay(day.date)"

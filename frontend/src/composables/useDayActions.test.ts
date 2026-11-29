@@ -40,12 +40,29 @@ const baseProps = {
 
 describe('useDayActions (spec §22)', () => {
   describe('DayColumn', () => {
-    it('calls addTask when the + button is clicked', async () => {
+    it('focuses the inline quick-add input when the + button is clicked', async () => {
+      const { wrapper } = mountWithActions(DayColumn, {
+        props: { ...baseProps, date: '2024-01-15' },
+        attachTo: document.body,
+      })
+      await wrapper.find('.add-task-btn').trigger('click')
+      expect(document.activeElement).toBe(wrapper.find('input.quick-add-input').element)
+      wrapper.unmount()
+    })
+
+    it('calls quickAddTask when InlineQuickAdd submits', async () => {
       const { wrapper, actions } = mountWithActions(DayColumn, {
         props: { ...baseProps, date: '2024-01-15' },
       })
       await wrapper.find('.add-task-btn').trigger('click')
-      expect(actions.addTask).toHaveBeenCalledWith('2024-01-15')
+      const input = wrapper.find('input.quick-add-input')
+      await input.setValue('Inline task')
+      await input.trigger('keydown.enter')
+      expect(actions.quickAddTask).toHaveBeenCalledWith({
+        title: 'Inline task',
+        date: '2024-01-15',
+        projectId: '',
+      })
     })
 
     // Spec §25: the per-column chevron trigger for `openDay` is gone.

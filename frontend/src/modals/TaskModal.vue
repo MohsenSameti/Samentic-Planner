@@ -18,6 +18,8 @@ const props = defineProps<{
   calendar: Calendar
   /** Default project ID for new tasks. Ignored when `task` is set. */
   defaultProjectId?: string
+  /** Optional draft title pre-filled when expanding from inline quick-add. */
+  initialTitle?: string
 }>()
 
 const emit = defineEmits<{
@@ -47,18 +49,18 @@ const form = ref<{
   projectId: string
   date: string
 }>({
-  title: props.task?.title ?? '',
+  title: props.task?.title ?? props.initialTitle ?? '',
   description: props.task?.description ?? '',
   projectId: props.task ? (props.task.projectId ?? '') : (props.defaultProjectId ?? props.projects[0]?.id ?? ''),
   date: props.task?.date ?? props.date,
 })
 
 watch(
-  () => [props.show, props.task, props.date, props.projects, props.defaultProjectId] as const,
-  ([nextShow, nextTask, nextDate, nextProjects, nextDefaultProjectId]) => {
+  () => [props.show, props.task, props.date, props.projects, props.defaultProjectId, props.initialTitle] as const,
+  ([nextShow, nextTask, nextDate, nextProjects, nextDefaultProjectId, nextInitialTitle]) => {
     if (!nextShow) return
     form.value = {
-      title: nextTask?.title ?? '',
+      title: nextTask?.title ?? nextInitialTitle ?? '',
       description: nextTask?.description ?? '',
       projectId: nextTask ? (nextTask.projectId ?? '') : (nextDefaultProjectId ?? nextProjects[0]?.id ?? ''),
       date: nextTask?.date ?? nextDate,

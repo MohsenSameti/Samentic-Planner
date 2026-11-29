@@ -5,7 +5,7 @@
  * `useDayActions()` (spec §22). Every test that drives an
  * actionable interaction mounts the component via `mountWithActions`
  * so the resulting spy bag mirrors the typed `DayActions` surface;
- * assertions read `actions.addTask.mock.calls` etc. instead of
+ * assertions read `actions.quickAddTask.mock.calls` etc. instead of
  * `wrapper.emitted(...)`. Tests focus on:
  *
  *   - Header rendering (day name, day number, today highlight)
@@ -15,7 +15,7 @@
  *   - Task list rendering
  */
 import { describe, expect, it, vi } from 'vitest'
-import { mount } from '@vue/test-utils'
+import { flushPromises, mount } from '@vue/test-utils'
 import { readFileSync } from 'node:fs'
 import { resolve } from 'node:path'
 import DayColumn from './DayColumn.vue'
@@ -57,10 +57,119 @@ describe('DayColumn', () => {
     expect(wrapper.find('.day-column').classes()).not.toContain('today')
   })
 
-  it('calls addTask with the date when the add button is clicked', async () => {
-    const { wrapper, actions } = mountWithActions(DayColumn, { props: baseProps })
+  it('hides inline quick-add by default, reveals and focuses it on + click, and hides on Escape', async () => {
+    const { wrapper } = mountWithActions(DayColumn, {
+      props: baseProps,
+      attachTo: document.body,
+    })
+    expect(wrapper.find('input.quick-add-input').exists()).toBe(false)
+    expect(wrapper.find('.empty-state-add').exists()).toBe(true)
     await wrapper.find('.add-task-btn').trigger('click')
-    expect(actions.addTask).toHaveBeenCalledWith('2024-01-01')
+    const input = wrapper.find('input.quick-add-input')
+    expect(input.exists()).toBe(true)
+    expect(wrapper.find('.empty-state-add').exists()).toBe(false)
+    expect(document.activeElement).toBe(input.element)
+    await input.trigger('keydown.escape')
+    expect(wrapper.find('input.quick-add-input').exists()).toBe(false)
+    expect(wrapper.find('.empty-state-add').exists()).toBe(true)
+    wrapper.unmount()
+  })
+
+  it('restores quick-add draft and avoids unhandled rejection when quickAddTask rejects', async () => {
+    const { wrapper, actions } = mountWithActions(DayColumn, {
+      props: baseProps,
+      attachTo: document.body,
+    })
+    let rejectQuickAdd: (err: Error) => void = () => {}
+    actions.quickAddTask.mockImplementationOnce(
+      () => new Promise<void>((_, reject) => {
+        rejectQuickAdd = reject
+      }),
+    )
+
+    await wrapper.find('.add-task-btn').trigger('click')
+    const input = wrapper.find('input.quick-add-input')
+    await input.setValue('Buy groceries')
+    await input.trigger('keydown.enter')
+
+    expect((input.element as HTMLInputElement).value).toBe('')
+    rejectQuickAdd(new Error('Network error'))
+    await flushPromises()
+
+    expect(actions.quickAddTask).toHaveBeenCalledWith({
+      title: 'Buy groceries',
+      date: '2024-01-01',
+      projectId: '',
+    })
+    expect((input.element as HTMLInputElement).value).toBe('Buy groceries')
+    expect(document.activeElement).toBe(input.element)
+    wrapper.unmount()
+  })
+
+  it('expands quick-add on Shift+Enter, calls openTaskModalWithDraft, and closes InlineQuickAdd', async () => {
+    const projectsList: Project[] = [
+      { id: 'p1', name: 'Work', color: '#3b82f6', createdAt: now, updatedAt: now },
+      { id: 'p2', name: 'Home', color: '#10b981', createdAt: now, updatedAt: now },
+    ]
+    const { wrapper, actions } = mountWithActions(DayColumn, {
+      props: {
+        ...baseProps,
+        projects: new Map(projectsList.map(p => [p.id, p])),
+        projectsList,
+        selectedProject: 'all',
+      },
+    })
+
+    await wrapper.find('.add-task-btn').trigger('click')
+    const input = wrapper.find('input.quick-add-input')
+    await input.setValue('  Draft task  ')
+    await input.trigger('keydown.enter', { shiftKey: true })
+
+    expect(actions.openTaskModalWithDraft).toHaveBeenCalledWith('2024-01-01', 'Draft task', 'p1')
+    expect(wrapper.find('input.quick-add-input').exists()).toBe(false)
+  })
+
+  it('expands quick-add on .quick-add-expand-btn click, calls openTaskModalWithDraft, and closes InlineQuickAdd', async () => {
+    const projectsList: Project[] = [
+      { id: 'p1', name: 'Work', color: '#3b82f6', createdAt: now, updatedAt: now },
+      { id: 'p2', name: 'Home', color: '#10b981', createdAt: now, updatedAt: now },
+    ]
+    const { wrapper, actions } = mountWithActions(DayColumn, {
+      props: {
+        ...baseProps,
+        projects: new Map(projectsList.map(p => [p.id, p])),
+        projectsList,
+        selectedProject: 'all',
+      },
+    })
+
+    await wrapper.find('.add-task-btn').trigger('click')
+    await wrapper.find('input.quick-add-input').setValue('  Expand button draft  ')
+    await wrapper.find('.quick-add-expand-btn').trigger('click')
+
+    expect(actions.openTaskModalWithDraft).toHaveBeenCalledWith('2024-01-01', 'Expand button draft', 'p1')
+    expect(wrapper.find('input.quick-add-input').exists()).toBe(false)
+  })
+
+  it('calls setQuickAddProject when changing quick-add project select in All Projects mode', async () => {
+    const projectsList: Project[] = [
+      { id: 'p1', name: 'Work', color: '#3b82f6', createdAt: now, updatedAt: now },
+      { id: 'p2', name: 'Home', color: '#10b981', createdAt: now, updatedAt: now },
+    ]
+    const { wrapper, actions } = mountWithActions(DayColumn, {
+      props: {
+        ...baseProps,
+        projects: new Map(projectsList.map(p => [p.id, p])),
+        projectsList,
+        selectedProject: 'all',
+      },
+    })
+
+    await wrapper.find('.add-task-btn').trigger('click')
+    const select = wrapper.find('select.quick-add-project-select')
+    await select.setValue('p2')
+
+    expect(actions.setQuickAddProject).toHaveBeenCalledWith('p2')
   })
 
   it('shows the empty-state add-task button when there are no tasks', () => {
@@ -477,16 +586,15 @@ describe('DayColumn', () => {
     })
 
       it('does NOT call openDay when the add-task button is clicked', async () => {
-      // The "+" button is the only header button (§25). It must
-      // still call `addTask` and never `openDay` — clicking the
-      // "+" should not open day view.
+      // The "+" button must focus inline quick-add and never call `openDay`.
       const { wrapper, actions } = mountWithActions(DayColumn, {
         props: { ...baseProps, date: '2024-01-15' },
+        attachTo: document.body,
       })
       await wrapper.find('.add-task-btn').trigger('click')
       expect(actions.openDay).not.toHaveBeenCalled()
-      // Sanity: the original `addTask` action still fires.
-      expect(actions.addTask).toHaveBeenCalledWith('2024-01-15')
+      expect(document.activeElement).toBe(wrapper.find('input.quick-add-input').element)
+      wrapper.unmount()
     })
 
     /**
@@ -552,11 +660,15 @@ describe('DayColumn', () => {
         expect(sfcSource).toMatch(/:root\[dir="rtl"\]\s+\.open-day-btn\s+svg\s*\{\s*transform:\s*scaleX\(-1\);/m)
       })
 
-      it('keeps calling addTask when the + button is clicked', async () => {
-        const { wrapper, actions } = mountWithActions(DayColumn, { props: baseProps })
+      it('focuses quick-add without calling openDay when the + button is clicked', async () => {
+        const { wrapper, actions } = mountWithActions(DayColumn, {
+          props: baseProps,
+          attachTo: document.body,
+        })
         await wrapper.find('.add-task-btn').trigger('click')
-        expect(actions.addTask).toHaveBeenCalled()
+        expect(document.activeElement).toBe(wrapper.find('input.quick-add-input').element)
         expect(actions.openDay).not.toHaveBeenCalled()
+        wrapper.unmount()
       })
     })
   })
@@ -843,17 +955,19 @@ describe('DayColumn', () => {
   })
 
   /**
-   * Spec §16 acceptance: tapping the empty-state zone emits
-   * `add-task` (the zone is a real button), and the zone remains a
+   * Spec §16 acceptance: tapping the empty-state zone opens inline
+   * quick-add (the zone is a real button), and the zone remains a
    * valid drop target (drop events bubble up to the column root).
    */
   describe('empty-state drop zone (spec §16)', () => {
-    it('calls addTask when the empty-state zone is clicked', async () => {
-      const { wrapper, actions } = mountWithActions(DayColumn, {
+    it('focuses the inline quick-add input when the empty-state zone is clicked', async () => {
+      const { wrapper } = mountWithActions(DayColumn, {
         props: { ...baseProps, date: '2024-02-09' },
+        attachTo: document.body,
       })
       await wrapper.find('.empty-state-add').trigger('click')
-      expect(actions.addTask).toHaveBeenCalledWith('2024-02-09')
+      expect(document.activeElement).toBe(wrapper.find('input.quick-add-input').element)
+      wrapper.unmount()
     })
 
     it('does not show the empty-state zone when the day has tasks', () => {

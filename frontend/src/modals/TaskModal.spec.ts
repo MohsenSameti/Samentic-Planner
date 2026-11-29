@@ -372,4 +372,38 @@ describe('TaskModal', () => {
       expect(match[1]).toMatch(/color-scheme\s*:\s*light\s+dark/)
     })
   })
+
+  describe('initialTitle prop (spec 16)', () => {
+    it('pre-fills title from initialTitle in create mode', () => {
+      const wrapper = mount(TaskModal, {
+        props: {
+          ...baseProps,
+          task: null,
+          initialTitle: 'Draft from quick-add',
+        },
+      })
+      expect((wrapper.find('#task-title').element as HTMLInputElement).value).toBe('Draft from quick-add')
+    })
+
+    it('ignores initialTitle in edit mode and shows task title', () => {
+      const wrapper = mount(TaskModal, {
+        props: {
+          ...baseProps,
+          task: {
+            id: 't1',
+            projectId: 'p1',
+            title: 'Existing task',
+            description: '',
+            date: '2024-03-20',
+            status: 'active',
+            notes: '',
+            createdAt: now,
+            updatedAt: now,
+          },
+          initialTitle: 'Should be ignored',
+        },
+      })
+      expect((wrapper.find('#task-title').element as HTMLInputElement).value).toBe('Existing task')
+    })
+  })
 })

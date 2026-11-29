@@ -32,7 +32,12 @@ import type { Task } from '../types'
  * emit becomes a method call).
  */
 export interface DayActions {
-  addTask: (date: string) => void
+  /** Create a task inline with title, date, and projectId without opening a modal. */
+  quickAddTask: (payload: { title: string; date: string; projectId: string }) => Promise<void> | void
+  /** Open the task modal in create mode pre-filled with a draft title and project. */
+  openTaskModalWithDraft: (date: string, title: string, projectId: string) => void
+  /** Remember the last selected project in "All Projects" quick-add for this session. */
+  setQuickAddProject: (projectId: string) => void
   openDay: (date: string) => void
   /**
    * Save the textarea value of a day's note. The day is identified

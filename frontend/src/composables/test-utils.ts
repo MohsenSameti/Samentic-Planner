@@ -12,8 +12,8 @@
  *     const { wrapper, actions } = mountWithActions(DayColumn, {
  *       props: { date: '2024-01-01', ...baseProps },
  *     })
- *     await wrapper.find('.add-task-btn').trigger('click')
- *     expect(actions.addTask).toHaveBeenCalledWith('2024-01-01')
+ *     await wrapper.find('.day-header').trigger('click')
+ *     expect(actions.openDay).toHaveBeenCalledWith('2024-01-01')
  */
 import { defineComponent, h } from 'vue'
 import { mount, type VueWrapper } from '@vue/test-utils'
@@ -27,7 +27,9 @@ export type DayActionsSpies = {
 
 function makeSpyBag(): DayActionsSpies {
   return {
-    addTask: vi.fn(),
+    quickAddTask: vi.fn(),
+    openTaskModalWithDraft: vi.fn(),
+    setQuickAddProject: vi.fn(),
     openDay: vi.fn(),
     updateDayNote: vi.fn(),
     updatePropertyValue: vi.fn(),

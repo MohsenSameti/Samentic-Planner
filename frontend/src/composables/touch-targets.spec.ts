@@ -128,6 +128,43 @@ describe('source-wide: touch targets meet 44px minimum on mobile (spec §6)', ()
     })
   })
 
+  describe('InlineQuickAdd.vue', () => {
+    const css = styleContent('src/components/common/InlineQuickAdd.vue')
+    const mobileBlocks = extractMediaBlocks(css, 768)
+
+    it('declares a @media (max-width: 768px) block', () => {
+      expect(mobileBlocks.length).toBeGreaterThan(0)
+    })
+
+    it('bumps .quick-add-expand-btn to >=44x44 on mobile', () => {
+      const rule = mobileBlocks
+        .join('\n')
+        .match(/\.quick-add-expand-btn\s*\{[^}]*\}/)?.[0] ?? ''
+      const w = rule.match(/width\s*:\s*(\d+)px/)?.[1]
+      const h = rule.match(/height\s*:\s*(\d+)px/)?.[1]
+      expect(Number(w)).toBeGreaterThanOrEqual(44)
+      expect(Number(h)).toBeGreaterThanOrEqual(44)
+    })
+
+    it('bumps .quick-add-project-pill to >=44px tall on mobile', () => {
+      const rule = mobileBlocks
+        .join('\n')
+        .match(/\.quick-add-project-pill\s*\{[^}]*\}/)?.[0] ?? ''
+      const h = rule.match(/(?:min-)?height\s*:\s*(\d+)px/)?.[1]
+      expect(h).toBeDefined()
+      expect(Number(h)).toBeGreaterThanOrEqual(44)
+    })
+
+    it('bumps .quick-add-input to >=40px tall on mobile', () => {
+      const rule = mobileBlocks
+        .join('\n')
+        .match(/\.quick-add-input\s*\{[^}]*\}/)?.[0] ?? ''
+      const h = rule.match(/(?:min-)?height\s*:\s*(\d+)px/)?.[1]
+      expect(h).toBeDefined()
+      expect(Number(h)).toBeGreaterThanOrEqual(40)
+    })
+  })
+
   it('keeps the desktop button size at 28x28 (the spec is mobile-only)', () => {
     // Sanity check: the bump must be inside @media (max-width: 768px),
     // not a blanket change. Reading the desktop rule separately
