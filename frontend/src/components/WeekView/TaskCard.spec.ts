@@ -1170,6 +1170,67 @@ describe('TaskCard', () => {
       wrapper.unmount()
     })
   })
+
+  describe('card click inspection (spec 16)', () => {
+    it('calls editTask when clicking the task card content', async () => {
+      const { wrapper, actions } = mountWithActions(TaskCard, {
+        props: { task: baseTask, project: baseProject },
+      })
+      expect(wrapper.find('.task-content').classes()).toContain('is-editable')
+      await wrapper.find('.task-content').trigger('click')
+      expect(actions.editTask).toHaveBeenCalledTimes(1)
+      expect(actions.editTask).toHaveBeenCalledWith(baseTask)
+    })
+
+    it('does not call editTask when clicking the task card content on a cancelled task', async () => {
+      const cancelledTask: Task = { ...baseTask, status: 'cancelled' }
+      const { wrapper, actions } = mountWithActions(TaskCard, {
+        props: { task: cancelledTask, project: baseProject },
+      })
+      expect(wrapper.find('.task-content').classes()).not.toContain('is-editable')
+      await wrapper.find('.task-content').trigger('click')
+      expect(actions.editTask).not.toHaveBeenCalled()
+    })
+
+    it('does not call editTask when clicking the checkbox or menu button', async () => {
+      const { wrapper, actions } = mountWithActions(TaskCard, {
+        props: { task: baseTask, project: baseProject },
+      })
+      await wrapper.find('.task-checkbox').trigger('click')
+      await wrapper.find('.task-menu-btn').trigger('click')
+      expect(actions.editTask).not.toHaveBeenCalled()
+    })
+
+    it('has button role and tabindex on active task and triggers editTask on Enter or Space', async () => {
+      const { wrapper, actions } = mountWithActions(TaskCard, {
+        props: { task: baseTask, project: baseProject },
+      })
+      const content = wrapper.find('.task-content')
+      expect(content.attributes('role')).toBe('button')
+      expect(content.attributes('tabindex')).toBe('0')
+
+      await content.trigger('keydown.enter')
+      expect(actions.editTask).toHaveBeenCalledTimes(1)
+      expect(actions.editTask).toHaveBeenCalledWith(baseTask)
+
+      await content.trigger('keydown.space')
+      expect(actions.editTask).toHaveBeenCalledTimes(2)
+      expect(actions.editTask).toHaveBeenLastCalledWith(baseTask)
+    })
+
+    it('has no role or tabindex on cancelled task and ignores Enter key', async () => {
+      const cancelledTask: Task = { ...baseTask, status: 'cancelled' }
+      const { wrapper, actions } = mountWithActions(TaskCard, {
+        props: { task: cancelledTask, project: baseProject },
+      })
+      const content = wrapper.find('.task-content')
+      expect(content.attributes('role')).toBeUndefined()
+      expect(content.attributes('tabindex')).toBeUndefined()
+
+      await content.trigger('keydown.enter')
+      expect(actions.editTask).not.toHaveBeenCalled()
+    })
+  })
 })
 
 

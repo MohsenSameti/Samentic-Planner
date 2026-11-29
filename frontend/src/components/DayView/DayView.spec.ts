@@ -395,17 +395,54 @@ describe('DayView', () => {
   })
 
   describe('entity event forwarding', () => {
-    it('emits add-task with the focused date when add-task is triggered on a task list', async () => {
-      // DayView doesn't render an explicit "add task" button in the
-      // header — it relies on the existing DayColumn pattern of
-      // exposing add-task via the "+" button on the tasks card.
-      // We add a small button inside the tasks card for parity.
-      const wrapper = mount(DayView, { props: baseProps })
+    it('hides inline quick-add by default, reveals and focuses it on + click, and emits quick-add-task on Enter', async () => {
+      const wrapper = mount(DayView, { props: baseProps, attachTo: document.body })
+      expect(wrapper.find('input.quick-add-input').exists()).toBe(false)
+      expect(wrapper.find('.day-view-empty').exists()).toBe(true)
       const addBtn = wrapper.find('button.day-add-task-btn')
       expect(addBtn.exists()).toBe(true)
       await addBtn.trigger('click')
-      expect(wrapper.emitted('add-task')).toBeTruthy()
-      expect(wrapper.emitted('add-task')?.[0]).toEqual(['2024-01-15'])
+      const input = wrapper.find('input.quick-add-input')
+      expect(input.exists()).toBe(true)
+      expect(wrapper.find('.day-view-empty').exists()).toBe(false)
+      expect(document.activeElement).toBe(input.element)
+      await input.setValue('New day view task')
+      await input.trigger('keydown.enter')
+      expect(wrapper.emitted('quick-add-task')).toEqual([
+        [{ title: 'New day view task', date: '2024-01-15', projectId: 'p1' }],
+      ])
+      await input.trigger('keydown.escape')
+      expect(wrapper.find('input.quick-add-input').exists()).toBe(false)
+      expect(wrapper.find('.day-view-empty').exists()).toBe(true)
+      wrapper.unmount()
+    })
+
+    it('emits expand-quick-add when Shift+Enter is pressed in inline quick-add', async () => {
+      const wrapper = mount(DayView, { props: baseProps })
+      await wrapper.find('button.day-add-task-btn').trigger('click')
+      const input = wrapper.find('input.quick-add-input')
+      await input.setValue('Expand me')
+      await input.trigger('keydown', { key: 'Enter', shiftKey: true })
+      expect(wrapper.emitted('expand-quick-add')).toEqual([
+        ['2024-01-15', 'Expand me', 'p1'],
+      ])
+      expect(wrapper.find('input.quick-add-input').exists()).toBe(false)
+    })
+
+    it('closes inline quick-add and clears draft when the date prop changes', async () => {
+      const wrapper = mount(DayView, { props: baseProps })
+      await wrapper.find('button.day-add-task-btn').trigger('click')
+      const input = wrapper.find('input.quick-add-input')
+      expect(input.exists()).toBe(true)
+      await input.setValue('Stale draft')
+
+      await wrapper.setProps({ date: '2024-01-16' })
+      expect(wrapper.find('input.quick-add-input').exists()).toBe(false)
+
+      await wrapper.find('button.day-add-task-btn').trigger('click')
+      const reopenedInput = wrapper.find('input.quick-add-input')
+      expect(reopenedInput.exists()).toBe(true)
+      expect((reopenedInput.element as HTMLInputElement).value).toBe('')
     })
 
     it('forwards toggle-task-status from a TaskCard', async () => {

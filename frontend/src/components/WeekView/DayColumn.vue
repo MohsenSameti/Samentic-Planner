@@ -1,11 +1,12 @@
 <script setup lang="ts">
-import { computed, onBeforeUnmount, onMounted, reactive, ref } from 'vue'
+import { computed, nextTick, onBeforeUnmount, onMounted, reactive, ref } from 'vue'
 import type { Task, Project, Property, PropertyValue } from '../../types'
 import { useDayActions } from '../../composables/useDayActions'
 import { useI18n } from '../../composables/useI18n'
 import TaskCard from './TaskCard.vue'
 import VirtualList from '../common/VirtualList.vue'
 import DayNotes from '../Notes/DayNotes.vue'
+import InlineQuickAdd from '../common/InlineQuickAdd.vue'
 
 /**
  * Above this many tasks in a single day column we route the list
@@ -36,6 +37,12 @@ const props = defineProps<{
   tasks: Task[]
   /** `Project` lookup keyed by id, used by `TaskCard` for the badge. */
   projects: Map<string, Project>
+  /** Ordered project list for the inline quick-add selector. */
+  projectsList?: Project[]
+  /** Active sidebar project filter ('all' or a project id). */
+  selectedProject?: string
+  /** Last project id chosen in inline quick-add when filter is 'all'. */
+  quickAddLastProjectId?: string
   properties: Property[]
   propertyValues: PropertyValue[]
   /** Current day-note text (or '' if none). */
@@ -184,8 +191,38 @@ function onDragLeave(): void {
 /* Task actions forwarding                                               */
 /* ------------------------------------------------------------------ */
 
-function onAddTask(): void {
-  actions?.addTask(props.date)
+const quickAddRef = ref<InstanceType<typeof InlineQuickAdd> | null>(null)
+const quickAddOpen = ref<boolean>(false)
+
+const resolvedProjectsList = computed<Project[]>(() => {
+  return props.projectsList ?? Array.from(props.projects.values())
+})
+
+async function onAddTask(): Promise<void> {
+  quickAddOpen.value = true
+  await nextTick()
+  quickAddRef.value?.focus()
+}
+
+async function onQuickAddSubmit(payload: { title: string; date: string; projectId: string }): Promise<void> {
+  try {
+    await actions?.quickAddTask(payload)
+  } catch {
+    quickAddRef.value?.restoreDraft(payload.title)
+  }
+}
+
+function onQuickAddExpand(payload: { title: string; date: string; projectId: string }): void {
+  quickAddOpen.value = false
+  actions?.openTaskModalWithDraft(payload.date, payload.title, payload.projectId)
+}
+
+function onQuickAddCancel(): void {
+  quickAddOpen.value = false
+}
+
+function onQuickAddProjectChange(projectId: string): void {
+  actions?.setQuickAddProject(projectId)
 }
 
 /**
@@ -349,6 +386,19 @@ const mobileMetaAriaLabel = computed<string>(() => {
     </div>
 
     <div class="task-list">
+      <InlineQuickAdd
+        v-if="quickAddOpen"
+        ref="quickAddRef"
+        :date="date"
+        :projects="resolvedProjectsList"
+        :selected-project="selectedProject ?? 'all'"
+        :last-all-project-id="quickAddLastProjectId ?? ''"
+        layout="compact"
+        @submit="onQuickAddSubmit"
+        @expand="onQuickAddExpand"
+        @cancel="onQuickAddCancel"
+        @update:last-all-project-id="onQuickAddProjectChange"
+      />
       <VirtualList
         v-if="taskCount > VIRTUAL_LIST_THRESHOLD"
         :items="tasks"
@@ -381,7 +431,7 @@ const mobileMetaAriaLabel = computed<string>(() => {
            space into the primary action and giving the §14 drag-hover
            ring a visible boundary when the column is empty. -->
       <button
-        v-if="taskCount === 0"
+        v-if="taskCount === 0 && !quickAddOpen"
         type="button"
         class="empty-state-add"
         :aria-label="`${t('Add a task to')} ${dayName}`"
@@ -661,8 +711,8 @@ const mobileMetaAriaLabel = computed<string>(() => {
 }
 
 /* Spec §16: empty-state add-task drop zone. Replaces the previous
- * 150px block with a quiet dashed button that emits `add-task` on
- * click and serves as a visible drop target for §14's drag-hover.
+ * 150px block with a quiet dashed button that opens inline quick-add
+ * on click and serves as a visible drop target for §14's drag-hover.
  * Token-based padding; border / icon size in px per project
  * convention (the spacing lint doesn't scan these). */
 .empty-state-add {

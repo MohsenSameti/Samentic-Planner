@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { useI18n } from '../../composables/useI18n'
 const { t } = useI18n()
-import { computed } from 'vue'
+import { computed, nextTick, ref, watch } from 'vue'
 import type {
   Calendar,
   Project,
@@ -13,6 +13,7 @@ import TaskCard from '../WeekView/TaskCard.vue'
 import { compareTasksByStatus } from '../../utils/taskSort'
 import DayNotes from '../Notes/DayNotes.vue'
 import DatePickerPopover from '../common/DatePickerPopover.vue'
+import InlineQuickAdd from '../common/InlineQuickAdd.vue'
 
 /**
  * `Property` augmented with the day's value for the summary line.
@@ -56,6 +57,8 @@ const props = defineProps<{
   dayNoteValue: string
   /** 'all' or a project id; tasks outside the selected project are hidden. */
   selectedProject: string
+  /** Last project id chosen in inline quick-add when filter is 'all'. */
+  quickAddLastProjectId?: string
   /** Which calendar the UI renders. */
   calendar: Calendar
   /** Pre-aggregated counts and per-property day's values. */
@@ -70,7 +73,6 @@ const props = defineProps<{
  * - `back-to-week` — close day view, return to week
  * - `prev-day` / `next-day` — step ±1 day
  * - `navigate-day(date)` — jump to an arbitrary day (from date picker)
- * - `add-task(date)` — open the task modal seeded with this date
  * - `update-day-note(date, note)` — save the day-note textarea
  * - `update-property-value(date, propertyId, value)` — save a property value
  * - `drop-task(event, date)` — a task was dragged onto this column
@@ -85,7 +87,9 @@ const emit = defineEmits<{
   (e: 'prev-day'): void
   (e: 'next-day'): void
   (e: 'navigate-day', date: string): void
-  (e: 'add-task', date: string): void
+  (e: 'quick-add-task', payload: { title: string; date: string; projectId: string }): void
+  (e: 'expand-quick-add', date: string, title: string, projectId: string): void
+  (e: 'update-quick-add-project', projectId: string): void
   (e: 'update-day-note', date: string, note: string): void
   (e: 'update-property-value', date: string, propertyId: string, value: number): void
   (e: 'drop-task', event: DragEvent, date: string): void
@@ -158,9 +162,45 @@ function handleDatePicked(value: string): void {
 /* Task actions                                                         */
 /* ------------------------------------------------------------------ */
 
-function handleAddTask(): void {
-  emit('add-task', props.date)
+const quickAddRef = ref<InstanceType<typeof InlineQuickAdd> | null>(null)
+const quickAddOpen = ref<boolean>(false)
+
+// Reset ephemeral quick-add state when navigating to a different day
+// even if DayView is reused without unmounting.
+watch(() => props.date, () => {
+  quickAddOpen.value = false
+})
+
+const projectsList = computed<Project[]>(() => Array.from(props.projects.values()))
+
+async function handleAddTask(): Promise<void> {
+  quickAddOpen.value = true
+  await nextTick()
+  quickAddRef.value?.focus()
 }
+
+function handleQuickAddSubmit(payload: { title: string; date: string; projectId: string }): void {
+  emit('quick-add-task', payload)
+}
+
+function handleQuickAddExpand(payload: { title: string; date: string; projectId: string }): void {
+  quickAddOpen.value = false
+  emit('expand-quick-add', payload.date, payload.title, payload.projectId)
+}
+
+function handleQuickAddCancel(): void {
+  quickAddOpen.value = false
+}
+
+function handleQuickAddProjectChange(projectId: string): void {
+  emit('update-quick-add-project', projectId)
+}
+
+function restoreQuickAddDraft(draft: string): void {
+  quickAddRef.value?.restoreDraft(draft)
+}
+
+defineExpose({ restoreQuickAddDraft })
 
 function handlePropertyChange(propertyId: string, e: Event): void {
   const target = e.target as HTMLInputElement
@@ -342,6 +382,19 @@ function onUpdateTaskNotes(task: Task, notes: string): void {
           </button>
         </div>
         <div class="day-view-tasks-list">
+          <InlineQuickAdd
+            v-if="quickAddOpen"
+            ref="quickAddRef"
+            :date="date"
+            :projects="projectsList"
+            :selected-project="selectedProject"
+            :last-all-project-id="quickAddLastProjectId ?? ''"
+            layout="inline"
+            @submit="handleQuickAddSubmit"
+            @expand="handleQuickAddExpand"
+            @cancel="handleQuickAddCancel"
+            @update:last-all-project-id="handleQuickAddProjectChange"
+          />
           <TaskCard
             v-for="task in tasksForDay"
             :key="task.id"
@@ -355,7 +408,7 @@ function onUpdateTaskNotes(task: Task, notes: string): void {
             @delete="onDeleteTask(task)"
             @update-notes="(notes) => onUpdateTaskNotes(task, notes)"
           />
-          <div v-if="tasksForDay.length === 0" class="day-view-empty">
+          <div v-if="tasksForDay.length === 0 && !quickAddOpen" class="day-view-empty">
             <svg
               xmlns="http://www.w3.org/2000/svg"
               viewBox="0 0 24 24"

@@ -193,6 +193,13 @@ const loadError = ref<string | null>(null)
 const taskModalOpen = ref<boolean>(false)
 const editingTask = ref<Task | null>(null)
 const taskModalDate = ref<string>('')
+const taskModalInitialTitle = ref<string>('')
+const taskModalDefaultProjectId = ref<string | undefined>(undefined)
+/**
+ * In-memory remembered project ID for inline quick-add when the sidebar
+ * filter is set to 'all'. Resets on page reload per spec 16.
+ */
+const quickAddLastProjectId = ref<string>('')
 
 const projectModalOpen = ref<boolean>(false)
 const editingProject = ref<Project | null>(null)
@@ -552,7 +559,39 @@ async function changeCalendar(c: Calendar): Promise<void> {
 function openTaskModal(date: string, task?: Task): void {
   taskModalDate.value = date
   editingTask.value = task ?? null
+  taskModalInitialTitle.value = ''
+  taskModalDefaultProjectId.value = undefined
   taskModalOpen.value = true
+}
+
+function openTaskModalWithDraft(date: string, title: string, projectId: string): void {
+  taskModalDate.value = date
+  editingTask.value = null
+  taskModalInitialTitle.value = title
+  taskModalDefaultProjectId.value = projectId
+  taskModalOpen.value = true
+}
+
+const dayViewRef = ref<InstanceType<typeof DayView> | null>(null)
+
+async function quickAddTask(payload: { title: string; date: string; projectId: string }): Promise<void> {
+  if (selectedProject.value === 'all') {
+    quickAddLastProjectId.value = payload.projectId
+  }
+  await addTask({
+    title: payload.title,
+    description: '',
+    projectId: payload.projectId,
+    date: payload.date,
+  })
+}
+
+async function handleDayViewQuickAdd(payload: { title: string; date: string; projectId: string }): Promise<void> {
+  try {
+    await quickAddTask(payload)
+  } catch {
+    dayViewRef.value?.restoreQuickAddDraft(payload.title)
+  }
 }
 
 async function saveTask(payload: {
@@ -619,8 +658,14 @@ const pendingTaskIds = reactive(new Set<string>())
  * object lets every descendant consume it via `useDayActions()`
  * instead of bouncing events up the tree.
  */
+function setQuickAddProject(projectId: string): void {
+  quickAddLastProjectId.value = projectId
+}
+
 provideDayActions({
-  addTask: openTaskModal,
+  quickAddTask,
+  openTaskModalWithDraft,
+  setQuickAddProject,
   openDay: openDayView,
   updateDayNote,
   updatePropertyValue,
@@ -1041,6 +1086,7 @@ function handlePasswordChanged(): void {
             :property-values="propertyValues"
             :day-notes="dayNotes"
             :selected-project="selectedProject"
+            :quick-add-last-project-id="quickAddLastProjectId"
             :calendar="calendar"
             :go-to-today-trigger="goToTodayTrigger"
             :pending-task-ids="pendingTaskIds"
@@ -1055,6 +1101,8 @@ function handlePasswordChanged(): void {
           -->
           <DayView
             v-else
+            ref="dayViewRef"
+            :key="currentDay"
             :date="currentDay"
             :day-num="dayHeaderInfo.dayNum"
             :day-num-jalali="dayHeaderInfo.dayNumJalali"
@@ -1064,13 +1112,16 @@ function handlePasswordChanged(): void {
             :property-values="propertyValues"
             :day-note-value="currentDayNote"
             :selected-project="selectedProject"
+            :quick-add-last-project-id="quickAddLastProjectId"
             :calendar="calendar"
             :summary="daySummary"
             @back-to-week="closeDayView"
             @prev-day="navigateDay(-1)"
             @next-day="navigateDay(1)"
             @navigate-day="jumpToDay"
-            @add-task="openTaskModal"
+            @quick-add-task="handleDayViewQuickAdd"
+            @expand-quick-add="openTaskModalWithDraft"
+            @update-quick-add-project="setQuickAddProject"
             @edit-task="handleEditTask"
             @move-task="handleMoveTask"
             @toggle-task-status="toggleTaskStatus"
@@ -1105,7 +1156,8 @@ function handlePasswordChanged(): void {
         :projects="projects"
         :date="taskModalDate"
         :calendar="calendar"
-        :default-project-id="selectedProject !== 'all' ? selectedProject : ''"
+        :default-project-id="taskModalDefaultProjectId ?? (selectedProject !== 'all' ? selectedProject : '')"
+        :initial-title="taskModalInitialTitle"
         @close="taskModalOpen = false"
         @save="saveTask"
       />

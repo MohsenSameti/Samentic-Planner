@@ -12,9 +12,16 @@ test('creates a project and persists a task through editing and completion', asy
   await closeSidebar(page)
 
   // The current day stays in the visible week, regardless of the start-of-week setting.
-  await page.locator('.day-column.today').getByRole('button', { name: 'Add task', exact: true }).click()
+  // Clicking "+" focuses inline quick-add; Shift+Enter opens the full modal pre-filled.
+  const todayCol = page.locator('.day-column.today')
+  await todayCol.getByRole('button', { name: 'Add task', exact: true }).click()
+  const quickAddInput = todayCol.getByRole('textbox', { name: 'Quick-add task', exact: true })
+  await expect(quickAddInput).toBeFocused()
+  await quickAddInput.fill('Prepare release')
+  await quickAddInput.press('Shift+Enter')
+
   const taskDialog = page.getByRole('dialog', { name: 'Add Task', exact: true })
-  await taskDialog.getByLabel('Task', { exact: true }).fill('Prepare release')
+  await expect(taskDialog.getByLabel('Task', { exact: true })).toHaveValue('Prepare release')
   await taskDialog.getByLabel('Description', { exact: true }).fill('Check the browser suite')
   await taskDialog.getByLabel('Project', { exact: true }).selectOption({ label: 'Launch checklist' })
   await taskDialog.getByRole('button', { name: 'Save', exact: true }).click()
@@ -173,6 +180,8 @@ test('navigation and dialogs remain usable at the configured viewport', async ({
   await expect(page.getByRole('button', { name: 'Back to week', exact: true })).toBeInViewport()
   await expect(page.getByRole('button', { name: 'Next day', exact: true })).toBeInViewport()
   await page.getByRole('button', { name: 'Add task', exact: true }).click()
+  await expect(page.getByRole('textbox', { name: 'Quick-add task', exact: true })).toBeFocused()
+  await page.getByRole('button', { name: 'Expand to full editor', exact: true }).click()
   const dialog = page.getByRole('dialog', { name: 'Add Task', exact: true })
   await expect(dialog).toBeVisible()
   await expect(dialog.getByLabel('Task', { exact: true })).toBeInViewport()
@@ -189,6 +198,7 @@ test('navigation and dialogs remain usable at the configured viewport', async ({
 
   // Check Escape independently of day view's own Escape-to-week shortcut.
   await page.locator('.day-column.today').getByRole('button', { name: 'Add task', exact: true }).click()
+  await page.locator('.day-column.today').getByRole('button', { name: 'Expand to full editor', exact: true }).click()
   await expect(dialog).toBeVisible()
   await page.keyboard.press('Escape')
   await expect(dialog).toBeHidden()
@@ -228,6 +238,7 @@ test('jalali add-task dialog fits narrow mobile viewports without horizontal scr
       await closeSidebar(page)
     }
     await page.locator('.day-column.today').getByRole('button', { name: 'افزودن کار', exact: true }).click()
+    await page.locator('.day-column.today').getByRole('button', { name: 'باز کردن ویرایشگر کامل', exact: true }).click()
     const dialog = page.getByRole('dialog', { name: 'افزودن کار', exact: true })
     await expect(dialog).toBeVisible()
 
@@ -263,4 +274,85 @@ test('jalali add-task dialog fits narrow mobile viewports without horizontal scr
     await page.getByRole('button', { name: 'انصراف', exact: true }).click()
     await expect(dialog).toBeHidden()
   }
+})
+
+test('inline quick-add creates tasks without modal and clicking card opens inspector', async ({ page }) => {
+  await openPlanner(page)
+
+  // 1. Inline quick-add is hidden by default, opens on "+" click, and creates task on Enter without modal
+  const todayCol = page.locator('.day-column.today')
+  const quickInput = todayCol.getByRole('textbox', { name: 'Quick-add task', exact: true })
+  await expect(quickInput).toHaveCount(0)
+  await todayCol.getByRole('button', { name: 'Add task', exact: true }).click()
+  await expect(quickInput).toBeFocused()
+  await quickInput.fill('Buy coffee')
+  const [created] = await Promise.all([
+    page.waitForResponse(res => res.url().includes('/api/tasks') && res.request().method() === 'POST'),
+    quickInput.press('Enter'),
+  ])
+  expect(created.ok()).toBe(true)
+  await expect(page.getByRole('dialog')).toHaveCount(0)
+
+  const card = page.locator('.task-card').filter({ has: page.getByText('Buy coffee', { exact: true }) })
+  await expect(card).toBeVisible()
+
+  // 2. Clicking the task card body opens Edit Task inspector modal
+  await card.locator('.task-content').click()
+  const editDialog = page.getByRole('dialog', { name: 'Edit Task', exact: true })
+  await expect(editDialog).toBeVisible()
+  await expect(editDialog.getByLabel('Task', { exact: true })).toHaveValue('Buy coffee')
+  await editDialog.getByRole('button', { name: 'Cancel', exact: true }).click()
+  await expect(editDialog).toBeHidden()
+
+  // 3. Pressing Escape in Day View quick-add closes inline input without exiting Day View
+  await todayCol.locator('.day-header-text').click()
+  await expect(page.getByRole('button', { name: 'Back to week', exact: true })).toBeVisible()
+  await page.getByRole('button', { name: 'Add task', exact: true }).click()
+  const dayInput = page.getByRole('textbox', { name: 'Quick-add task', exact: true })
+  await dayInput.fill('Draft to cancel')
+  await dayInput.press('Escape')
+  await expect(dayInput).toHaveCount(0)
+  await expect(page.getByRole('button', { name: 'Back to week', exact: true })).toBeVisible()
+})
+
+test('remembers the last chosen quick-add project across columns in All Projects mode', async ({ page }) => {
+  await openPlanner(page)
+  await openSidebar(page)
+  await page.getByRole('button', { name: 'Add Project', exact: true }).click()
+  const projectDialog = page.getByRole('dialog', { name: 'Add Project' })
+  await projectDialog.getByLabel('Name', { exact: true }).fill('Errands')
+  await projectDialog.getByRole('button', { name: 'Save', exact: true }).click()
+  await expect(projectDialog).toBeHidden()
+  await closeSidebar(page)
+
+  // Choose the new project in today's quick-add and submit a task
+  const todayCol = page.locator('.day-column.today')
+  await todayCol.locator('.add-task-btn').click()
+  const todaySelect = todayCol.getByRole('combobox', { name: 'Quick-add project', exact: true })
+  await todaySelect.selectOption({ label: 'Errands' })
+  const todayInput = todayCol.getByRole('textbox', { name: 'Quick-add task', exact: true })
+  await todayInput.fill('Buy milk')
+  const [firstCreated] = await Promise.all([
+    page.waitForResponse(res => res.url().includes('/api/tasks') && res.request().method() === 'POST'),
+    todayInput.press('Enter'),
+  ])
+  expect(firstCreated.ok()).toBe(true)
+  const firstCard = page.locator('.task-card').filter({ has: page.getByText('Buy milk', { exact: true }) })
+  await expect(firstCard.getByText('Errands', { exact: true })).toBeVisible()
+  await todayInput.press('Escape')
+
+  // Opening quick-add on another day column remembers 'Errands' and uses it on submission
+  const otherCol = page.locator('.day-column:not(.today)').first()
+  await otherCol.locator('.add-task-btn').click()
+  const otherSelect = otherCol.getByRole('combobox', { name: 'Quick-add project', exact: true })
+  await expect(otherSelect.locator('option:checked')).toHaveText('Errands')
+  const otherInput = otherCol.getByRole('textbox', { name: 'Quick-add task', exact: true })
+  await otherInput.fill('Call dentist')
+  const [secondCreated] = await Promise.all([
+    page.waitForResponse(res => res.url().includes('/api/tasks') && res.request().method() === 'POST'),
+    otherInput.press('Enter'),
+  ])
+  expect(secondCreated.ok()).toBe(true)
+  const secondCard = page.locator('.task-card').filter({ has: page.getByText('Call dentist', { exact: true }) })
+  await expect(secondCard.getByText('Errands', { exact: true })).toBeVisible()
 })

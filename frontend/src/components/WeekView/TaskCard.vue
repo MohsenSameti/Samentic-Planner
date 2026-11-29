@@ -306,6 +306,7 @@ onUnmounted(() => {
 /* ------------------------------------------------------------------ */
 
 function handleEdit(): void {
+  if (props.task.status === 'cancelled') return
   actions?.editTask(props.task)
   closeMenu()
 }
@@ -400,7 +401,16 @@ function handleToggleStatus(): void {
           <line x1="6" y1="12" x2="18" y2="12" />
         </svg>
       </div>
-      <div class="task-content">
+      <div
+        class="task-content"
+        :class="{ 'is-editable': task.status !== 'cancelled' }"
+        :role="task.status !== 'cancelled' ? 'button' : undefined"
+        :tabindex="task.status !== 'cancelled' ? 0 : undefined"
+        :aria-label="task.status !== 'cancelled' ? `${t('Edit')}: ${task.title}` : undefined"
+        @click="handleEdit"
+        @keydown.enter.prevent="handleEdit"
+        @keydown.space.prevent="handleEdit"
+      >
         <div class="task-title">{{ task.title }}</div>
         <div v-if="task.description" class="task-description">{{ task.description }}</div>
         <div v-if="project" class="task-project">
@@ -703,6 +713,16 @@ function handleToggleStatus(): void {
 .task-content {
   flex: 1;
   min-width: 0;
+}
+
+.task-content.is-editable {
+  cursor: pointer;
+}
+
+.task-content.is-editable:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+  border-radius: 4px;
 }
 
 .task-title {
