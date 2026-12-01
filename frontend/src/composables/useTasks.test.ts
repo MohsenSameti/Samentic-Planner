@@ -16,6 +16,7 @@ vi.mock('../api.js', () => ({
     getTasks: vi.fn(),
     createTask: vi.fn(),
     updateTask: vi.fn(),
+    changeTaskStatus: vi.fn(),
     deleteTask: vi.fn(),
   },
 }))
@@ -78,6 +79,28 @@ describe('useTasks', () => {
     )
   })
 
+  it('forwards notes on creation instead of replacing them with an empty value', async () => {
+    const notes = '  Progress\nResult  '
+    vi.mocked(api.createTask).mockResolvedValue(mockTask({ notes }))
+    const { addTask } = useTasks()
+    await addTask({ title: 'New', projectId: '', description: 'Intent', date: '2024-01-01', notes })
+    expect(api.createTask).toHaveBeenCalledWith(expect.objectContaining({ notes }))
+  })
+
+  it('changes lifecycle status through the server command, updating local state only after success', async () => {
+    const { tasks, skipTask } = useTasks()
+    const original = mockTask({ notes: 'Progress' })
+    tasks.value = [original]
+    vi.mocked(api.changeTaskStatus).mockRejectedValueOnce(new Error('offline'))
+    await expect(skipTask(original, 'Blocked')).rejects.toThrow('offline')
+    expect(tasks.value[0]).toEqual(original)
+    const saved = mockTask({ status: 'skipped', notes: 'Newer progress\nSkip reason: Blocked' })
+    vi.mocked(api.changeTaskStatus).mockResolvedValueOnce(saved)
+    await skipTask(original, 'Blocked')
+    expect(api.changeTaskStatus).toHaveBeenLastCalledWith('t1', 'skipped', 'Blocked')
+    expect(tasks.value[0]).toEqual(saved)
+  })
+
   it('updateTask replaces the matching task in the list', async () => {
     const existing = mockTask({ id: 't1', title: 'Old' })
     const updated = mockTask({ id: 't1', title: 'New' })
@@ -134,17 +157,17 @@ describe('useTasks', () => {
   })
 
   it('skipTask sets status to skipped', async () => {
-    vi.mocked(api.updateTask).mockResolvedValue(mockTask({ id: 't1', status: 'skipped' }))
+    vi.mocked(api.changeTaskStatus).mockResolvedValue(mockTask({ id: 't1', status: 'skipped' }))
     const { skipTask } = useTasks()
     await skipTask(mockTask({ id: 't1', status: 'active' }))
-    expect(api.updateTask).toHaveBeenCalledWith('t1', { status: 'skipped' })
+    expect(api.changeTaskStatus).toHaveBeenCalledWith('t1', 'skipped', '')
   })
 
   it('skipTask sets status to skipped on a completed task (one-click override)', async () => {
-    vi.mocked(api.updateTask).mockResolvedValue(mockTask({ id: 't1', status: 'skipped' }))
+    vi.mocked(api.changeTaskStatus).mockResolvedValue(mockTask({ id: 't1', status: 'skipped' }))
     const { skipTask } = useTasks()
     await skipTask(mockTask({ id: 't1', status: 'completed' }))
-    expect(api.updateTask).toHaveBeenCalledWith('t1', { status: 'skipped' })
+    expect(api.changeTaskStatus).toHaveBeenCalledWith('t1', 'skipped', '')
   })
 
   it('unskipTask sets status back to active', async () => {
@@ -155,10 +178,10 @@ describe('useTasks', () => {
   })
 
   it('cancelTask sets status to cancelled', async () => {
-    vi.mocked(api.updateTask).mockResolvedValue(mockTask({ id: 't1', status: 'cancelled' }))
+    vi.mocked(api.changeTaskStatus).mockResolvedValue(mockTask({ id: 't1', status: 'cancelled' }))
     const { cancelTask } = useTasks()
     await cancelTask(mockTask({ id: 't1' }))
-    expect(api.updateTask).toHaveBeenCalledWith('t1', { status: 'cancelled' })
+    expect(api.changeTaskStatus).toHaveBeenCalledWith('t1', 'cancelled', '')
   })
 
   it('restoreTask sets status back to active', async () => {

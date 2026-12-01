@@ -32,6 +32,7 @@ const emit = defineEmits<{
     id?: string
     title: string
     description: string
+    notes: string
     projectId: string
     date: string
   }): void
@@ -46,11 +47,13 @@ const emit = defineEmits<{
 const form = ref<{
   title: string
   description: string
+  notes: string
   projectId: string
   date: string
 }>({
   title: props.task?.title ?? props.initialTitle ?? '',
   description: props.task?.description ?? '',
+  notes: props.task?.notes ?? '',
   projectId: props.task ? (props.task.projectId ?? '') : (props.defaultProjectId ?? props.projects[0]?.id ?? ''),
   date: props.task?.date ?? props.date,
 })
@@ -62,6 +65,7 @@ watch(
     form.value = {
       title: nextTask?.title ?? nextInitialTitle ?? '',
       description: nextTask?.description ?? '',
+      notes: nextTask?.notes ?? '',
       projectId: nextTask ? (nextTask.projectId ?? '') : (nextDefaultProjectId ?? nextProjects[0]?.id ?? ''),
       date: nextTask?.date ?? nextDate,
     }
@@ -75,6 +79,7 @@ function onSubmit(): void {
     id: props.task?.id,
     title: form.value.title,
     description: form.value.description,
+    notes: form.value.notes,
     projectId: form.value.projectId,
     date: form.value.date,
   })
@@ -114,8 +119,20 @@ function onPickDate(value: string): void {
           id="task-description"
           v-model="form.description"
           :placeholder="t('Add a description...')"
+          aria-describedby="task-description-help"
           rows="3"
         ></textarea>
+        <p id="task-description-help" class="field-help">{{ t('What needs to be done? Add requirements or initial context.') }}</p>
+      </div>
+      <div class="form-group">
+        <label for="task-notes">{{ t('Task notes') }}</label>
+        <textarea
+          id="task-notes"
+          v-model="form.notes"
+          aria-describedby="task-notes-help"
+          rows="3"
+        ></textarea>
+        <p id="task-notes-help" class="field-help">{{ t('Record progress updates, results, or other task context at any time.') }}</p>
       </div>
       <div class="form-group">
         <label for="task-project">{{ t('Project') }}</label>
@@ -198,6 +215,13 @@ function onPickDate(value: string): void {
 .form-group textarea {
   resize: vertical;
   min-height: 80px;
+}
+
+.field-help {
+  margin: var(--space-2) 0 0;
+  font-size: 0.8rem;
+  line-height: 1.5;
+  color: var(--text-secondary);
 }
 
 .modal-actions {

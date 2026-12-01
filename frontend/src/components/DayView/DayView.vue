@@ -80,7 +80,6 @@ const props = defineProps<{
  * Task-level actions (forwarded from `TaskCard`):
  * - `edit-task` / `move-task` / `toggle-task-status`
  * - `cancel-task` / `restore-task` / `delete-task`
- * - `update-task-notes`
  */
 const emit = defineEmits<{
   (e: 'back-to-week'): void
@@ -99,7 +98,6 @@ const emit = defineEmits<{
   (e: 'cancel-task', task: Task): void
   (e: 'restore-task', task: Task): void
   (e: 'delete-task', task: Task): void
-  (e: 'update-task-notes', task: Task, notes: string): void
 }>()
 
 /* ------------------------------------------------------------------ */
@@ -251,9 +249,6 @@ function onDeleteTask(task: Task): void {
   emit('delete-task', task)
 }
 
-function onUpdateTaskNotes(task: Task, notes: string): void {
-  emit('update-task-notes', task, notes)
-}
 </script>
 
 <template>
@@ -406,7 +401,6 @@ function onUpdateTaskNotes(task: Task, notes: string): void {
             @cancel="onCancelTask(task)"
             @restore="onRestoreTask(task)"
             @delete="onDeleteTask(task)"
-            @update-notes="(notes) => onUpdateTaskNotes(task, notes)"
           />
           <div v-if="tasksForDay.length === 0 && !quickAddOpen" class="day-view-empty">
             <svg

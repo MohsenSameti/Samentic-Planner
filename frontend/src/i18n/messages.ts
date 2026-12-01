@@ -30,6 +30,15 @@ const englishMessages = {
   'Language preference': 'Language preference', 'Couldn’t reach server. Please check your connection.': 'Couldn’t reach server. Please check your connection.', "Couldn't reach server. Please check your connection.": "Couldn't reach server. Please check your connection.", 'Network error. Please check your connection.': 'Network error. Please check your connection.', 'Show day details': 'Show day details', 'Hide day details': 'Hide day details', 'has note': 'has note', 'Current view': 'Current view', 'Click to reset': 'Click to reset', 'Task actions': 'Task actions', 'Add a task to': 'Add a task to', 'Open': 'Open', 'Hide Notes': 'Hide Notes', 'Add Notes': 'Add Notes', 'Move to...': 'Move to...', 'Skip': 'Skip', 'Unskip': 'Unskip', 'Restore': 'Restore', 'Mark': 'Mark', 'complete': 'complete', 'incomplete': 'incomplete', 'Opening…': 'Opening…', 'Create password': 'Create password', 'Creating password…': 'Creating password…', 'Saving…': 'Saving…', 'Saved': 'Saved', 'Save failed': 'Save failed',
   'Password must be at least 8 characters.': 'Password must be at least 8 characters.', 'Passwords do not match.': 'Passwords do not match.', 'Invalid password': 'Invalid password', 'Current password is incorrect': 'Current password is incorrect', 'Password is required': 'Password is required', 'Current password is required': 'Current password is required', 'No password set': 'No password set', 'Password must be at least 8 characters': 'Password must be at least 8 characters', 'New password must be at least 8 characters': 'New password must be at least 8 characters',
   'Expand to full editor': 'Expand to full editor', 'Quick-add project': 'Quick-add project', 'Quick-add task': 'Quick-add task',
+  'Task notes': 'Task notes',
+  'What needs to be done? Add requirements or initial context.': 'What needs to be done? Add requirements or initial context.',
+  'Record progress updates, results, or other task context at any time.': 'Record progress updates, results, or other task context at any time.',
+  'Skip task': 'Skip task', 'Cancel task': 'Cancel task', 'Back': 'Back',
+  'Reason (optional)': 'Reason (optional)',
+  'Add a reason, or leave this empty to continue.': 'Add a reason, or leave this empty to continue.',
+  'Duplicate': 'Duplicate', 'Blocked': 'Blocked', 'No longer needed': 'No longer needed',
+  'Restore or unskip this task first.': 'Restore or unskip this task first.',
+  'Could not save. Your reason is kept here. Try again.': 'Could not save. Your reason is kept here. Try again.',
 } as const
 
 export type MessageKey = keyof typeof englishMessages
@@ -66,6 +75,15 @@ const persianMessages: Record<MessageKey, string> = {
   'Language preference': 'زبان برنامه', 'Couldn’t reach server. Please check your connection.': 'ارتباط با سرور برقرار نشد. اتصال اینترنت را بررسی کنید.', "Couldn't reach server. Please check your connection.": 'ارتباط با سرور برقرار نشد. اتصال اینترنت را بررسی کنید.', 'Network error. Please check your connection.': 'خطای شبکه. اتصال اینترنت را بررسی کنید.', 'Show day details': 'نمایش جزئیات روز', 'Hide day details': 'پنهان‌کردن جزئیات روز', 'has note': 'دارای یادداشت', 'Current view': 'نمای فعلی', 'Click to reset': 'برای بازنشانی کلیک کنید', 'Task actions': 'عملیات کار', 'Add a task to': 'افزودن کار به', 'Open': 'باز کردن', 'Hide Notes': 'پنهان‌کردن یادداشت‌ها', 'Add Notes': 'افزودن یادداشت', 'Move to...': 'انتقال به…', 'Skip': 'تعویق', 'Unskip': 'لغو تعویق', 'Restore': 'بازیابی', 'Mark': 'علامت‌گذاری به‌عنوان', 'complete': 'انجام‌شده', 'incomplete': 'انجام‌نشده', 'Opening…': 'در حال ورود…', 'Create password': 'ساخت گذرواژه', 'Creating password…': 'در حال ساخت گذرواژه…', 'Saving…': 'در حال ذخیره…', 'Saved': 'ذخیره شد', 'Save failed': 'ذخیره انجام نشد',
   'Password must be at least 8 characters.': 'گذرواژه باید دست‌کم 8 نویسه داشته باشد.', 'Passwords do not match.': 'گذرواژه‌ها یکسان نیستند.', 'Invalid password': 'گذرواژه نادرست است', 'Current password is incorrect': 'گذرواژهٔ فعلی نادرست است', 'Password is required': 'واردکردن گذرواژه الزامی است', 'Current password is required': 'واردکردن گذرواژهٔ فعلی الزامی است', 'No password set': 'گذرواژه‌ای تنظیم نشده است', 'Password must be at least 8 characters': 'گذرواژه باید دست‌کم 8 نویسه داشته باشد', 'New password must be at least 8 characters': 'گذرواژهٔ جدید باید دست‌کم 8 نویسه داشته باشد',
   'Expand to full editor': 'باز کردن ویرایشگر کامل', 'Quick-add project': 'پروژهٔ افزودن سریع', 'Quick-add task': 'افزودن سریع کار',
+  'Task notes': 'یادداشت‌های کار',
+  'What needs to be done? Add requirements or initial context.': 'چه کاری باید انجام شود؟ نیازمندی‌ها یا اطلاعات اولیه را بنویسید.',
+  'Record progress updates, results, or other task context at any time.': 'پیشرفت، نتیجه‌ها یا اطلاعات دیگر کار را در هر زمانی ثبت کنید.',
+  'Skip task': 'تعویق کار', 'Cancel task': 'لغو کار', 'Back': 'بازگشت',
+  'Reason (optional)': 'دلیل (اختیاری)',
+  'Add a reason, or leave this empty to continue.': 'دلیلی بنویسید یا برای ادامه این قسمت را خالی بگذارید.',
+  'Duplicate': 'تکراری', 'Blocked': 'دارای مانع', 'No longer needed': 'دیگر لازم نیست',
+  'Restore or unskip this task first.': 'ابتدا این کار را بازیابی یا تعویق آن را لغو کنید.',
+  'Could not save. Your reason is kept here. Try again.': 'ذخیره انجام نشد. دلیل شما اینجا نگه داشته شده است. دوباره تلاش کنید.',
 }
 
 const catalogs: Record<'en' | 'fa', Record<MessageKey, string>> = {

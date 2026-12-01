@@ -145,25 +145,18 @@ describe('useDayActions (spec §22)', () => {
       expect(actions.moveTask).toHaveBeenCalledWith(baseTask)
     })
 
-    it('calls updateTaskNotes with the textarea value on blur', async () => {
-      const { wrapper, actions } = mountWithActions(TaskCard, {
-        props: taskProps,
+    it('has no task notes action or editor on the card', async () => {
+      const { wrapper } = mountWithActions(TaskCard, {
+        props: { ...taskProps, task: { ...baseTask, notes: 'Private progress' } },
         attachTo: document.body,
       })
-      // Open the notes textarea via the menu.
       await wrapper.find('.task-menu-btn').trigger('click')
-      const items = Array.from(
-        document.body.querySelectorAll<HTMLElement>('.task-menu-item'),
-      )
-      const notesItem = items.find(
-        i => (i.textContent || '').toLowerCase().includes('add notes'),
-      )
-      notesItem?.dispatchEvent(new MouseEvent('click', { bubbles: true }))
-      await wrapper.vm.$nextTick()
-      const textarea = wrapper.find('.task-notes textarea')
-      await textarea.setValue('a note')
-      await textarea.trigger('blur')
-      expect(actions.updateTaskNotes).toHaveBeenCalledWith(baseTask, 'a note')
+      const labels = Array.from(document.body.querySelectorAll<HTMLElement>('.task-menu-item'))
+        .map(item => item.textContent?.trim())
+      expect(labels).not.toContain('Add Notes')
+      expect(wrapper.find('textarea').exists()).toBe(false)
+      expect(wrapper.text()).not.toContain('Private progress')
+      wrapper.unmount()
     })
   })
 

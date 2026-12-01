@@ -66,18 +66,16 @@ export interface DayActions {
   moveTask: (task: Task) => void
   /** Toggle between `active` and `completed`. */
   toggleTaskStatus: (task: Task) => void
-  /** Mark a task as cancelled. */
+  /** Open the optional cancellation-reason dialog. */
   cancelTask: (task: Task) => void
   /** Restore a cancelled task back to active. */
   restoreTask: (task: Task) => void
-  /** Mark a task as skipped (deferred for today, still visible). */
+  /** Open the optional skip-reason dialog. */
   skipTask: (task: Task) => void
   /** Move a skipped task back to active. */
   unskipTask: (task: Task) => void
   /** Permanently delete a task (after confirmation). */
   deleteTask: (task: Task) => void
-  /** Save the in-card notes textarea value. */
-  updateTaskNotes: (task: Task, notes: string) => Promise<void> | void
 }
 
 /**

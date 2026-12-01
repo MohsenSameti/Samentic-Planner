@@ -6,6 +6,7 @@ import {
   UpdateProjectSchema,
   CreateTaskSchema,
   UpdateTaskSchema,
+  TaskStatusChangeSchema,
   CreatePropertySchema,
   UpdatePropertySchema,
   CreatePropertyValueSchema,
@@ -119,6 +120,19 @@ export function createRouter(store: DbStore): ExpressRouter {
       if (!task) {
         throw new ApiError(`Task not found: ${id}`, 404);
       }
+      res.json(task);
+    } catch (err) {
+      next(err);
+    }
+  });
+
+  router.put('/tasks/:id/status', (req, res, next) => {
+    try {
+      const { id } = IdParamSchema.parse(req.params);
+      const { status, reason } = TaskStatusChangeSchema.parse(req.body);
+      const task = store.changeTaskStatus(id, status, reason);
+      if (!task) throw new ApiError(`Task not found: ${id}`, 404);
+      if (task === 'conflict') throw new ApiError('Restore or unskip this task first.', 409);
       res.json(task);
     } catch (err) {
       next(err);

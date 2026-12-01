@@ -22,13 +22,13 @@ export function useTasks() {
   }
 
   const addTask = async (
-    taskData: Omit<Task, 'id' | 'createdAt' | 'updatedAt' | 'status' | 'notes'>,
+    taskData: Omit<Task, 'id' | 'createdAt' | 'updatedAt' | 'status' | 'notes'> & { notes?: string },
   ): Promise<Task> => {
     const task = await api.createTask({
       ...taskData,
       id: generateId(),
       status: 'active',
-      notes: '',
+      notes: taskData.notes ?? '',
     })
     tasks.value.push(task)
     return task
@@ -68,8 +68,14 @@ export function useTasks() {
     await updateTask(task.id, { status: newStatus })
   }
 
-  const cancelTask = async (task: Task): Promise<void> => {
-    await updateTask(task.id, { status: 'cancelled' })
+  const changeTaskStatus = async (task: Task, status: 'skipped' | 'cancelled', reason: string): Promise<void> => {
+    const updated = await api.changeTaskStatus(task.id, status, reason)
+    const idx = tasks.value.findIndex(current => current.id === task.id)
+    if (idx !== -1) tasks.value[idx] = updated
+  }
+
+  const cancelTask = async (task: Task, reason = ''): Promise<void> => {
+    await changeTaskStatus(task, 'cancelled', reason)
   }
 
   const restoreTask = async (task: Task): Promise<void> => {
@@ -77,8 +83,8 @@ export function useTasks() {
   }
 
   /** Mark a task as skipped (deferred for today, still visible). */
-  const skipTask = async (task: Task): Promise<void> => {
-    await updateTask(task.id, { status: 'skipped' })
+  const skipTask = async (task: Task, reason = ''): Promise<void> => {
+    await changeTaskStatus(task, 'skipped', reason)
   }
 
   /** Move a skipped task back to active. */

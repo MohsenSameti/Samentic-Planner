@@ -23,6 +23,7 @@ test('creates a project and persists a task through editing and completion', asy
   const taskDialog = page.getByRole('dialog', { name: 'Add Task', exact: true })
   await expect(taskDialog.getByLabel('Task', { exact: true })).toHaveValue('Prepare release')
   await taskDialog.getByLabel('Description', { exact: true }).fill('Check the browser suite')
+  await taskDialog.getByLabel('Task notes', { exact: true }).fill('Initial observations\nWork in progress')
   await taskDialog.getByLabel('Project', { exact: true }).selectOption({ label: 'Launch checklist' })
   await taskDialog.getByRole('button', { name: 'Save', exact: true }).click()
   await expect(taskDialog).toBeHidden()
@@ -38,6 +39,8 @@ test('creates a project and persists a task through editing and completion', asy
   await page.getByRole('menuitem', { name: 'Edit', exact: true }).click()
   const editDialog = page.getByRole('dialog', { name: 'Edit Task', exact: true })
   await expect(editDialog.getByLabel('Task', { exact: true })).toHaveValue('Prepare release')
+  await expect(editDialog.getByLabel('Task notes', { exact: true })).toHaveValue('Initial observations\nWork in progress')
+  await editDialog.getByLabel('Task notes', { exact: true }).fill('Initial observations\nBrowser checks complete')
   await editDialog.getByLabel('Task', { exact: true }).fill('Release ready')
   await editDialog.getByRole('button', { name: 'Save', exact: true }).click()
   await expect(editDialog).toBeHidden()
@@ -54,6 +57,10 @@ test('creates a project and persists a task through editing and completion', asy
   await expect(updatedCard.getByRole('checkbox')).toBeChecked()
   await expect(updatedCard.getByText('Launch checklist', { exact: true })).toBeVisible()
   await expect(originalCard).toHaveCount(0)
+  await expect(updatedCard).not.toContainText('Browser checks complete')
+  await updatedCard.locator('.task-content').click()
+  await expect(editDialog.getByLabel('Task notes', { exact: true })).toHaveValue('Initial observations\nBrowser checks complete')
+  await editDialog.getByRole('button', { name: 'Cancel', exact: true }).click()
 })
 
 test('switches language, direction, calendar defaults, and persists the choice', async ({ page }) => {

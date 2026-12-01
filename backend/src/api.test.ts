@@ -149,6 +149,120 @@ describe('API: tasks', () => {
     expect(res.body.id).toBeTruthy()
   })
 
+  it.each([
+    ['skipped', 'Skip reason'],
+    ['cancelled', 'Cancellation reason'],
+  ] as const)('appends a %s reason to the latest persisted notes and safely retries', async (status, label) => {
+    const created = await request(app).post('/api/tasks').send({ ...validTask, notes: 'Original' })
+    const id = created.body.id as string
+    const notes = '  Original\nNew progress\n '
+    await request(app).put(`/api/tasks/${id}`).send({ notes })
+    const change = () => request(app).put(`/api/tasks/${id}/status`).send({ status, reason: 'Blocked' })
+    const result = await change()
+    expect(result.status).toBe(200)
+    expect(result.body.status).toBe(status)
+    expect(result.body.notes).toBe(`${notes}\n${label}: Blocked`)
+    const retry = await change()
+    expect(retry.status).toBe(200)
+    expect(retry.body.notes).toBe(result.body.notes)
+    expect(store.getTasks().find(task => task.id === id)?.notes).toBe(result.body.notes)
+  })
+
+  it.each(['', '   '])('changes status with an empty reason without changing notes', async reason => {
+    const notes = '  Progress\n\n'
+    const created = await request(app).post('/api/tasks').send({ ...validTask, notes })
+    expect(created.body.notes).toBe(notes)
+    const result = await request(app).put(`/api/tasks/${created.body.id}/status`).send({ status: 'skipped', reason })
+    expect(result.status).toBe(200)
+    expect(result.body.notes).toBe(notes)
+    expect(result.body.status).toBe('skipped')
+  })
+
+  it('uses no leading newline for the first reason and accepts custom multiline text', async () => {
+    const created = await request(app).post('/api/tasks').send(validTask)
+    expect(created.body.notes).toBe('')
+    const result = await request(app).put(`/api/tasks/${created.body.id}/status`)
+      .send({ status: 'cancelled', reason: 'Custom\ncontext' })
+    expect(result.status).toBe(200)
+    expect(result.body.notes).toBe('Cancellation reason: Custom\ncontext')
+  })
+
+  it.each([
+    ['cancelled', 'skipped'], ['skipped', 'cancelled'],
+  ] as const)('rejects %s to %s without changing notes', async (from, status) => {
+    const created = await request(app).post('/api/tasks').send({ ...validTask, status: from, notes: 'Keep' })
+    const result = await request(app).put(`/api/tasks/${created.body.id}/status`).send({ status, reason: 'Duplicate' })
+    expect(result.status).toBe(409)
+    expect(store.getTasks()[0]).toMatchObject({ status: from, notes: 'Keep' })
+  })
+
+  it('rejects a competing transition with a different reason instead of claiming it was saved', async () => {
+    const created = await request(app).post('/api/tasks').send({ ...validTask, status: 'skipped', notes: 'Skip reason: Other reason' })
+    const result = await request(app).put(`/api/tasks/${created.body.id}/status`)
+      .send({ status: 'skipped', reason: 'My unsaved reason' })
+    expect(result.status).toBe(409)
+    expect(store.getTasks()[0]?.notes).toBe('Skip reason: Other reason')
+  })
+
+  it.each([
+    ['skipped', 'Skip reason'],
+    ['cancelled', 'Cancellation reason'],
+  ] as const)('rejects %s retries whose reason is only a suffix of another saved reason', async (status, label) => {
+    for (const reason of [
+      `Ask the reviewer to enter ${label}: Blocked`,
+      `Ask the reviewer to enter\n${label}: Blocked`,
+    ]) {
+      const created = await request(app).post('/api/tasks').send({ ...validTask, notes: 'Existing progress\n ' })
+      const endpoint = `/api/tasks/${created.body.id}/status`
+      const applied = await request(app).put(endpoint).send({ status, reason })
+      expect(applied.status).toBe(200)
+      expect(applied.body.notes).toBe(`Existing progress\n \n${label}: ${reason}`)
+
+      const collision = await request(app).put(endpoint).send({ status, reason: 'Blocked' })
+      expect(collision.status).toBe(409)
+      expect(store.getTasks().find(task => task.id === created.body.id)).toEqual(applied.body)
+
+      // Embedded labels must not prevent a genuine retry of the full reason.
+      const retry = await request(app).put(endpoint).send({ status, reason })
+      expect(retry.status).toBe(200)
+      expect(retry.body).toEqual(applied.body)
+    }
+  })
+
+  it.each([
+    ['skipped', 'Skip reason'],
+    ['cancelled', 'Cancellation reason'],
+  ] as const)('does not infer a %s retry from saved notes without evidence of the applied request', async (status, label) => {
+    const created = await request(app).post('/api/tasks').send({
+      ...validTask, status, notes: `${label}: Blocked`,
+    })
+    const result = await request(app).put(`/api/tasks/${created.body.id}/status`)
+      .send({ status, reason: 'Blocked' })
+    expect(result.status).toBe(409)
+    expect(store.getTasks()[0]).toEqual(created.body)
+  })
+
+  it.each(['skipped', 'cancelled'] as const)('invalidates a %s retry after a subsequent task write', async status => {
+    const created = await request(app).post('/api/tasks').send(validTask)
+    const endpoint = `/api/tasks/${created.body.id}`
+    const applied = await request(app).put(`${endpoint}/status`).send({ status, reason: 'Blocked' })
+    expect(applied.status).toBe(200)
+    const edited = await request(app).put(endpoint).send({ title: 'Edited later' })
+    expect(edited.status).toBe(200)
+    const retry = await request(app).put(`${endpoint}/status`).send({ status, reason: 'Blocked' })
+    expect(retry.status).toBe(409)
+    expect(store.getTasks()[0]).toEqual(edited.body)
+  })
+
+  it('validates reason requests and returns 404 for a missing task', async () => {
+    for (const body of [{ status: 'completed', reason: '' }, { status: 'skipped', reason: 42 }]) {
+      const result = await request(app).put('/api/tasks/missing/status').send(body)
+      expect(result.status).toBe(400)
+    }
+    const result = await request(app).put('/api/tasks/missing/status').send({ status: 'skipped', reason: '' })
+    expect(result.status).toBe(404)
+  })
+
   it('POST /api/tasks rejects an invalid status', async () => {
     const res = await request(app)
       .post('/api/tasks')

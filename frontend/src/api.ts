@@ -252,6 +252,8 @@ export const api = {
     call<Task>('/tasks', { method: 'POST', body: JSON.stringify(data) }),
   updateTask: (id: string, data: Partial<Task>) =>
     call<Task>(`/tasks/${id}`, { method: 'PUT', body: JSON.stringify(data) }),
+  changeTaskStatus: (id: string, status: 'skipped' | 'cancelled', reason: string) =>
+    call<Task>(`/tasks/${id}/status`, { method: 'PUT', body: JSON.stringify({ status, reason }) }),
   deleteTask: (id: string) =>
     call<{ success: boolean }>('/tasks/' + id, { method: 'DELETE' }),
 

@@ -167,6 +167,9 @@ function handleKeydown(e: KeyboardEvent): void {
 function handleDocumentMouseDown(e: MouseEvent): void {
   if (!props.show || !isActive.value) return
   if (modalRef.value && !modalRef.value.contains(e.target as Node)) {
+    // The mouse's default focus action runs after dismissal. Cancel it so
+    // it cannot steal the focus that closeModal restores to the opener.
+    e.preventDefault()
     emit('close')
   }
 }

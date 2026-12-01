@@ -94,6 +94,16 @@ describe('api', () => {
       })
     })
 
+    it('sends lifecycle commands without a stale notes snapshot', async () => {
+      const task: Task = { id: 't1', projectId: '', title: 'Task', description: '', date: '2026-05-13', status: 'skipped', notes: 'Latest\nSkip reason: Blocked', createdAt: 1, updatedAt: 1 }
+      const fetchSpy = vi.fn<typeof fetch>().mockResolvedValue(jsonResponse(task))
+      vi.stubGlobal('fetch', fetchSpy)
+      expect(await api.changeTaskStatus('t1', 'skipped', 'Blocked')).toEqual(task)
+      expect(fetchSpy).toHaveBeenCalledWith('/api/tasks/t1/status', expect.objectContaining({
+        method: 'PUT', body: JSON.stringify({ status: 'skipped', reason: 'Blocked' }),
+      }))
+    })
+
     it('prefixes paths with /api', async () => {
       const fetchSpy = vi
         .fn()
