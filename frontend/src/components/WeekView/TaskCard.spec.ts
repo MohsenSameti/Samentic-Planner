@@ -1,13 +1,11 @@
 /**
  * Tests for the `TaskCard` component.
  *
- * `TaskCard` owns its own UI state (notes expansion, menu open/closed,
- * notes buffer) — none of that is exposed as a prop. Tests therefore
- * drive the component through user events: clicks on the menu button,
- * keyboard activation of the checkbox, etc.
+ * `TaskCard` owns its menu open/closed state. Tests drive the
+ * component through user events: menu clicks and checkbox keys.
  */
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import { mount, flushPromises } from '@vue/test-utils'
+import { mount } from '@vue/test-utils'
 import { readFileSync } from 'node:fs'
 import { resolve } from 'node:path'
 import TaskCard from './TaskCard.vue'
@@ -388,7 +386,7 @@ describe('TaskCard', () => {
       wrapper.unmount()
     })
 
-    it('orders active-menu items as Edit, Notes, Move, Skip, Cancel', async () => {
+    it('orders active-menu items as Edit, Move, Skip, Cancel', async () => {
       // Locks in the per-item order so a future refactor can't
       // accidentally bury Skip/Unskip at the bottom or move Cancel
       // away from the destructive position.
@@ -402,13 +400,12 @@ describe('TaskCard', () => {
       ).map(i => (i.textContent || '').trim())
       // Find the index of each expected label and assert ordering.
       const editIdx = labels.findIndex(l => l === 'Edit')
-      const notesIdx = labels.findIndex(l => l === 'Add Notes' || l === 'Hide Notes')
       const moveIdx = labels.findIndex(l => l === 'Move to...')
       const skipIdx = labels.findIndex(l => l === 'Skip')
       const cancelIdx = labels.findIndex(l => l === 'Cancel')
       expect(editIdx).toBeGreaterThanOrEqual(0)
-      expect(notesIdx).toBeGreaterThan(editIdx)
-      expect(moveIdx).toBeGreaterThan(notesIdx)
+      expect(labels).not.toContain('Add Notes')
+      expect(moveIdx).toBeGreaterThan(editIdx)
       expect(skipIdx).toBeGreaterThan(moveIdx)
       expect(cancelIdx).toBeGreaterThan(skipIdx)
       wrapper.unmount()
@@ -856,52 +853,15 @@ describe('TaskCard', () => {
   })
 
   describe('notes', () => {
-    it('does not show the notes textarea by default', () => {
+    it('shows no notes text, preview, indicator, or editor even when notes exist', () => {
       const wrapper = mount(TaskCard, {
-        props: { task: baseTask, project: baseProject },
+        props: { task: { ...baseTask, notes: 'Existing progress' }, project: baseProject },
       })
-      expect(wrapper.find('.task-notes').classes()).not.toContain('expanded')
-    })
-
-    it('expands the notes block when the Add Notes menu item is clicked', async () => {
-      const wrapper = mount(TaskCard, {
-        props: { task: baseTask, project: baseProject },
-        attachTo: document.body,
-      })
-      await wrapper.find('.task-menu-btn').trigger('click')
-      const items = Array.from(document.body.querySelectorAll<HTMLElement>('.task-menu-item'))
-      items.find(i => (i.textContent || '').includes('Notes'))!.click()
-      await wrapper.vm.$nextTick()
-      expect(wrapper.find('.task-notes').classes()).toContain('expanded')
+      expect(wrapper.find('.task-notes').exists()).toBe(false)
+      expect(wrapper.find('textarea').exists()).toBe(false)
+      expect(wrapper.find('.note-save-status').exists()).toBe(false)
+      expect(wrapper.text()).not.toContain('Existing progress')
       wrapper.unmount()
-    })
-
-    it('calls updateTaskNotes with the new value on textarea blur', async () => {
-      const { wrapper, actions } = mountWithActions(TaskCard, {
-        props: { task: baseTask, project: baseProject },
-        attachTo: document.body,
-      })
-      // Open the notes section.
-      await wrapper.find('.task-menu-btn').trigger('click')
-      const items = Array.from(document.body.querySelectorAll<HTMLElement>('.task-menu-item'))
-      items.find(i => (i.textContent || '').includes('Notes'))!.click()
-      await wrapper.vm.$nextTick()
-
-      const textarea = wrapper.find('textarea')
-      await textarea.setValue('New note content')
-      await textarea.trigger('blur')
-      expect(actions.updateTaskNotes).toHaveBeenCalledWith(baseTask, 'New note content')
-      wrapper.unmount()
-    })
-
-    it('seeds the textarea with the task notes prop on mount', () => {
-      const wrapper = mount(TaskCard, {
-        props: { task: { ...baseTask, notes: 'existing' }, project: baseProject },
-      })
-      // The notes block is collapsed by default, but the prop value
-      // is mirrored into a local ref. Force-expansion to assert.
-      const vm = wrapper.vm as unknown as { notes: string }
-      expect(vm.notes).toBe('existing')
     })
   })
 
@@ -972,202 +932,6 @@ describe('TaskCard', () => {
 
     it('expands .task-checkbox touch hit area to at least 44x44px via ::after on mobile', () => {
       expect(taskCardSource).toMatch(/@media\s*\(\s*max-width\s*:\s*768px\s*\)[\s\S]*\.task-checkbox::after\s*\{[^}]*width:\s*44px;\s*height:\s*44px;/)
-    })
-  })
-
-  describe('notes save status feedback (Task 6.2)', () => {
-    it('shows saving status while task note save is in flight', async () => {
-      let resolvePromise!: () => void
-      const pendingPromise = new Promise<void>(resolve => {
-        resolvePromise = resolve
-      })
-      const { wrapper, actions } = mountWithActions(TaskCard, {
-        props: { task: baseTask, project: baseProject },
-        attachTo: document.body,
-      })
-      actions.updateTaskNotes.mockReturnValue(pendingPromise)
-
-      // Open notes
-      await wrapper.find('.task-menu-btn').trigger('click')
-      const items = Array.from(document.body.querySelectorAll<HTMLElement>('.task-menu-item'))
-      items.find(i => (i.textContent || '').includes('Notes'))!.click()
-      await wrapper.vm.$nextTick()
-
-      const textarea = wrapper.find('textarea')
-      await textarea.setValue('new task note')
-      await textarea.trigger('blur')
-
-      const statusEl = wrapper.find('.note-save-status')
-      expect(statusEl.exists()).toBe(true)
-      expect(statusEl.classes()).toContain('saving')
-      expect(statusEl.text()).toBe('Saving…')
-      expect(statusEl.attributes('aria-live')).toBe('polite')
-
-      resolvePromise()
-      await flushPromises()
-      wrapper.unmount()
-    })
-
-    it('shows saved status after successful task note save and returns to idle after timeout', async () => {
-      vi.useFakeTimers()
-      const { wrapper, actions } = mountWithActions(TaskCard, {
-        props: { task: baseTask, project: baseProject },
-        attachTo: document.body,
-      })
-      actions.updateTaskNotes.mockResolvedValue(undefined)
-
-      // Open notes
-      await wrapper.find('.task-menu-btn').trigger('click')
-      const items = Array.from(document.body.querySelectorAll<HTMLElement>('.task-menu-item'))
-      items.find(i => (i.textContent || '').includes('Notes'))!.click()
-      await wrapper.vm.$nextTick()
-
-      const textarea = wrapper.find('textarea')
-      await textarea.setValue('saved task note')
-      await textarea.trigger('blur')
-      await flushPromises()
-
-      const statusEl = wrapper.find('.note-save-status')
-      expect(statusEl.exists()).toBe(true)
-      expect(statusEl.classes()).toContain('saved')
-      expect(statusEl.text()).toBe('Saved')
-
-      // Advance time past the transient status timeout (2000ms)
-      vi.advanceTimersByTime(2000)
-      await wrapper.vm.$nextTick()
-
-      expect(wrapper.find('.note-save-status').exists()).toBe(false)
-      vi.useRealTimers()
-      wrapper.unmount()
-    })
-
-    it('shows error status with role="alert" when task note save fails', async () => {
-      const { wrapper, actions } = mountWithActions(TaskCard, {
-        props: { task: baseTask, project: baseProject },
-        attachTo: document.body,
-      })
-      actions.updateTaskNotes.mockRejectedValue(new Error('Network error'))
-
-      // Open notes
-      await wrapper.find('.task-menu-btn').trigger('click')
-      const items = Array.from(document.body.querySelectorAll<HTMLElement>('.task-menu-item'))
-      items.find(i => (i.textContent || '').includes('Notes'))!.click()
-      await wrapper.vm.$nextTick()
-
-      const textarea = wrapper.find('textarea')
-      await textarea.setValue('failed task note')
-      await textarea.trigger('blur')
-      await flushPromises()
-
-      const statusEl = wrapper.find('.note-save-status')
-      expect(statusEl.exists()).toBe(true)
-      expect(statusEl.classes()).toContain('error')
-      expect(statusEl.text()).toBe('Save failed')
-      expect(statusEl.attributes('role')).toBe('alert')
-      wrapper.unmount()
-    })
-
-    it('race condition: older save resolving does not overwrite newer save status', async () => {
-      let resolveFirst!: () => void
-      let resolveSecond!: () => void
-      const firstPromise = new Promise<void>(resolve => {
-        resolveFirst = resolve
-      })
-      const secondPromise = new Promise<void>(resolve => {
-        resolveSecond = resolve
-      })
-
-      const { wrapper, actions } = mountWithActions(TaskCard, {
-        props: { task: baseTask, project: baseProject },
-        attachTo: document.body,
-      })
-      actions.updateTaskNotes
-        .mockReturnValueOnce(firstPromise)
-        .mockReturnValueOnce(secondPromise)
-
-      // Open notes
-      await wrapper.find('.task-menu-btn').trigger('click')
-      const items = Array.from(document.body.querySelectorAll<HTMLElement>('.task-menu-item'))
-      items.find(i => (i.textContent || '').includes('Notes'))!.click()
-      await wrapper.vm.$nextTick()
-
-      const textarea = wrapper.find('textarea')
-
-      // First blur
-      await textarea.setValue('task note 1')
-      await textarea.trigger('blur')
-
-      // Second blur
-      await textarea.setValue('task note 2')
-      await textarea.trigger('blur')
-
-      expect(wrapper.find('.note-save-status').classes()).toContain('saving')
-
-      // Second completes first
-      resolveSecond()
-      await flushPromises()
-
-      expect(wrapper.find('.note-save-status').classes()).toContain('saved')
-      expect(wrapper.find('.note-save-status').text()).toBe('Saved')
-
-      // Older first save completes later
-      resolveFirst()
-      await flushPromises()
-
-      expect(wrapper.find('.note-save-status').classes()).toContain('saved')
-      expect(wrapper.find('.note-save-status').text()).toBe('Saved')
-      wrapper.unmount()
-    })
-
-    it('race condition: older save rejecting does not overwrite newer save status', async () => {
-      let rejectFirst!: (err: Error) => void
-      let resolveSecond!: () => void
-      const firstPromise = new Promise<void>((_, reject) => {
-        rejectFirst = reject
-      })
-      const secondPromise = new Promise<void>(resolve => {
-        resolveSecond = resolve
-      })
-
-      const { wrapper, actions } = mountWithActions(TaskCard, {
-        props: { task: baseTask, project: baseProject },
-        attachTo: document.body,
-      })
-      actions.updateTaskNotes
-        .mockReturnValueOnce(firstPromise)
-        .mockReturnValueOnce(secondPromise)
-
-      // Open notes
-      await wrapper.find('.task-menu-btn').trigger('click')
-      const items = Array.from(document.body.querySelectorAll<HTMLElement>('.task-menu-item'))
-      items.find(i => (i.textContent || '').includes('Notes'))!.click()
-      await wrapper.vm.$nextTick()
-
-      const textarea = wrapper.find('textarea')
-
-      // First blur
-      await textarea.setValue('task note 1')
-      await textarea.trigger('blur')
-
-      // Second blur
-      await textarea.setValue('task note 2')
-      await textarea.trigger('blur')
-
-      // First save fails after second started
-      rejectFirst(new Error('Old failure'))
-      await flushPromises()
-
-      // Should still be saving
-      expect(wrapper.find('.note-save-status').classes()).toContain('saving')
-      expect(wrapper.find('.note-save-status').text()).toBe('Saving…')
-
-      // Second save succeeds
-      resolveSecond()
-      await flushPromises()
-
-      expect(wrapper.find('.note-save-status').classes()).toContain('saved')
-      expect(wrapper.find('.note-save-status').text()).toBe('Saved')
-      wrapper.unmount()
     })
   })
 

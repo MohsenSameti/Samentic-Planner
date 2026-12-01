@@ -500,15 +500,6 @@ describe('DayView', () => {
       expect(wrapper.emitted('delete-task')?.[0]).toEqual([task])
     })
 
-    it('forwards update-task-notes from a TaskCard', async () => {
-      const task = taskFor('p1', '2024-01-15', 't1')
-      const wrapper = mount(DayView, { props: { ...baseProps, tasks: [task] } })
-      const card = wrapper.findComponent({ name: 'TaskCard' })
-      await card.vm.$emit('update-notes', 'new note text')
-      expect(wrapper.emitted('update-task-notes')).toBeTruthy()
-      expect(wrapper.emitted('update-task-notes')?.[0]).toEqual([task, 'new note text'])
-    })
-
     it('emits drop-task when something is dropped on the tasks card', async () => {
       const wrapper = mount(DayView, { props: baseProps })
       const tasksCard = wrapper.find('.day-view-tasks')

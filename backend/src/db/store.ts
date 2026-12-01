@@ -95,6 +95,13 @@ export class DbStore {
   /** Holds the `dbPath` this instance was opened with, mainly
    *  for diagnostics / test introspection. */
   private readonly dbPath: string;
+  /** Exact retry evidence; free-form notes cannot identify an applied reason. */
+  private readonly appliedTaskStatusChanges = new Map<string, {
+    status: 'skipped' | 'cancelled';
+    reason: string;
+    notes: string;
+    updatedAt: number;
+  }>();
 
   constructor(options: DbStoreOptions = {}) {
     if (options.dbPath !== undefined) {
@@ -322,11 +329,48 @@ export class DbStore {
     if (!existing) return null;
     const merged = { ...existing, ...data, id: existing.id };
     this.db.update(tasks).set(merged).where(eq(tasks.id, id)).run();
+    this.appliedTaskStatusChanges.delete(id);
     return merged;
+  }
+
+  public changeTaskStatus(
+    id: string,
+    status: 'skipped' | 'cancelled',
+    reason: string,
+  ): Task | null | 'conflict' {
+    const label = status === 'skipped' ? 'Skip reason' : 'Cancellation reason';
+    const entry = reason.trim() ? `${label}: ${reason}` : '';
+    const result = this.db.transaction(() => {
+      const existing = this.db.select().from(tasks).where(eq(tasks.id, id)).get();
+      if (!existing) return null;
+      if (existing.status === status) {
+        // Labels may occur anywhere in a multiline reason. Only exact evidence
+        // from an applied command can establish a retry; missing evidence
+        // (including after restart) conservatively means conflict.
+        const applied = this.appliedTaskStatusChanges.get(id);
+        const isRetry = applied?.status === status && applied.reason === reason
+          && applied.notes === existing.notes && applied.updatedAt === existing.updatedAt;
+        return !entry || isRetry ? existing as Task : 'conflict';
+      }
+      if (existing.status === 'cancelled' || existing.status === 'skipped') return 'conflict';
+      const notes = entry
+        ? `${existing.notes}${existing.notes ? '\n' : ''}${entry}`
+        : existing.notes;
+      return this.updateTask(id, { status, notes, updatedAt: Date.now() });
+    });
+    // Record only after the transaction commits. A successful nonempty request
+    // is either a newly applied command or an already verified exact retry.
+    if (result && result !== 'conflict' && entry) {
+      this.appliedTaskStatusChanges.set(id, {
+        status, reason, notes: result.notes, updatedAt: result.updatedAt,
+      });
+    }
+    return result;
   }
 
   public deleteTask(id: string): boolean {
     const result = this.db.delete(tasks).where(eq(tasks.id, id)).run();
+    this.appliedTaskStatusChanges.delete(id);
     return result.changes > 0;
   }
 

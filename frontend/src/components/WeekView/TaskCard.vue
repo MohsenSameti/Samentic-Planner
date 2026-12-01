@@ -30,40 +30,6 @@ const { t } = useI18n()
 /* ------------------------------------------------------------------ */
 
 const menuOpen = ref<boolean>(false)
-const notesExpanded = ref<boolean>(false)
-
-type NotesSaveStatus = 'idle' | 'saving' | 'saved' | 'error'
-
-const notesSaveStatus = ref<NotesSaveStatus>('idle')
-let notesSaveSeq = 0
-let notesResetTimer: ReturnType<typeof setTimeout> | null = null
-
-const notesSaveStatusText = computed<string>(() => {
-  if (notesSaveStatus.value === 'saving') return t('Saving…')
-  if (notesSaveStatus.value === 'saved') return t('Saved')
-  if (notesSaveStatus.value === 'error') return t('Save failed')
-  return ''
-})
-
-/**
- * Local mirror of `task.notes`. We use a local ref instead of `:value`
- * so the textarea keeps its in-progress edits even when the parent
- * re-renders the task (e.g. after a status toggle). The `watch` keeps
- * it in sync with upstream changes.
- */
-const notes = ref<string>(props.task.notes)
-
-watch(
-  () => props.task.notes,
-  next => {
-    // Avoid clobbering in-progress edits — if the user is mid-typing
-    // in the notes textarea, leave their text alone and let the next
-    // blur sync the value up.
-    if (document.activeElement?.tagName !== 'TEXTAREA') {
-      notes.value = next
-    }
-  },
-)
 
 const statusClass = computed(() => ({
   completed: props.task.status === 'completed',
@@ -134,31 +100,6 @@ function handleDragStart(e: DragEvent): void {
   // The payload is just the task ID. The drop handler in `DayColumn`
   // resolves it back to a Task object from its `tasks` prop.
   e.dataTransfer?.setData('text/plain', props.task.id)
-}
-
-/* ------------------------------------------------------------------ */
-/* Notes                                                                 */
-/* ------------------------------------------------------------------ */
-
-async function handleNotesBlur(): Promise<void> {
-  const currentSeq = ++notesSaveSeq
-  notesSaveStatus.value = 'saving'
-  try {
-    await actions?.updateTaskNotes(props.task, notes.value)
-    if (notesSaveSeq === currentSeq) {
-      notesSaveStatus.value = 'saved'
-      if (notesResetTimer) clearTimeout(notesResetTimer)
-      notesResetTimer = setTimeout(() => {
-        if (notesSaveSeq === currentSeq) {
-          notesSaveStatus.value = 'idle'
-        }
-      }, 2000)
-    }
-  } catch {
-    if (notesSaveSeq === currentSeq) {
-      notesSaveStatus.value = 'error'
-    }
-  }
 }
 
 /* ------------------------------------------------------------------ */
@@ -294,7 +235,6 @@ watch(menuOpen, open => {
 })
 
 onUnmounted(() => {
-  if (notesResetTimer) clearTimeout(notesResetTimer)
   document.removeEventListener('click', handleDocumentClick)
   document.removeEventListener('keydown', handleDocumentKeydown, true)
   window.removeEventListener('scroll', closeMenu, true)
@@ -318,8 +258,9 @@ function handleMove(): void {
 
 function handleCancel(): void {
   if (!canCancel.value) return
-  actions?.cancelTask(props.task)
   closeMenu()
+  menuAnchor.value?.focus()
+  actions?.cancelTask(props.task)
 }
 
 function handleRestore(): void {
@@ -331,21 +272,17 @@ function handleSkip(): void {
   // Cancelled tasks cannot be skipped directly (acceptance criterion).
   // The outer template already hides this item for cancelled tasks.
   if (props.task.status === 'cancelled') return
+  closeMenu()
+  menuAnchor.value?.focus()
   if (props.task.status === 'skipped') {
     actions?.unskipTask(props.task)
   } else {
     actions?.skipTask(props.task)
   }
-  closeMenu()
 }
 
 function handleDelete(): void {
   actions?.deleteTask(props.task)
-  closeMenu()
-}
-
-function handleToggleNotes(): void {
-  notesExpanded.value = !notesExpanded.value
   closeMenu()
 }
 
@@ -468,18 +405,6 @@ function handleToggleStatus(): void {
                 type="button"
                 class="task-menu-item"
                 role="menuitem"
-                @click="handleToggleNotes"
-              >
-                <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-                  <path d="M11 4H4a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h14a2 2 0 0 0 2-2v-7" />
-                  <path d="M18.5 2.5a2.121 2.121 0 0 1 3 3L12 15l-4 1 1-4 9.5-9.5z" />
-                </svg>
-                {{ notesExpanded ? t('Hide Notes') : t('Add Notes') }}
-              </button>
-              <button
-                type="button"
-                class="task-menu-item"
-                role="menuitem"
                 @click="handleMove"
               >
                 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
@@ -547,24 +472,6 @@ function handleToggleStatus(): void {
             </template>
           </div>
         </Teleport>
-      </div>
-    </div>
-
-    <div class="task-notes" :class="{ expanded: notesExpanded }">
-      <textarea
-        v-model="notes"
-        :placeholder="t('Add notes...')"
-        rows="2"
-        @blur="handleNotesBlur"
-      ></textarea>
-      <div
-        v-if="notesSaveStatus !== 'idle'"
-        class="note-save-status"
-        :class="notesSaveStatus"
-        :role="notesSaveStatus === 'error' ? 'alert' : undefined"
-        aria-live="polite"
-      >
-        {{ notesSaveStatusText }}
       </div>
     </div>
   </div>
@@ -846,52 +753,6 @@ function handleToggleStatus(): void {
 }
 
 .task-menu-item.danger svg {
-  color: var(--danger);
-}
-
-.task-notes {
-  display: none;
-  border-top: 1px solid var(--border);
-  padding-top: var(--space-2);
-  margin-top: var(--space-2);
-}
-
-.task-notes.expanded {
-  display: block;
-}
-
-.task-notes textarea {
-  width: 100%;
-  border: 1px solid var(--border);
-  border-radius: 4px;
-  padding: var(--space-2);
-  font-size: 0.8rem;
-  resize: vertical;
-  min-height: 60px;
-  background: var(--surface);
-  font-family: inherit;
-}
-
-.task-notes textarea:focus {
-  outline: none;
-  border-color: var(--accent);
-}
-
-.note-save-status {
-  font-size: 0.75rem;
-  margin-top: var(--space-1);
-  color: var(--text-secondary);
-}
-
-.note-save-status.saving {
-  color: var(--text-secondary);
-}
-
-.note-save-status.saved {
-  color: var(--success);
-}
-
-.note-save-status.error {
   color: var(--danger);
 }
 

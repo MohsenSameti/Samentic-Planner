@@ -49,6 +49,7 @@ import SuccessDisplay from './components/common/SuccessDisplay.vue'
  * template below doesn't need special handling.
  */
 const TaskModal = defineAsyncComponent(() => import('./modals/TaskModal.vue'))
+const TaskReasonModal = defineAsyncComponent(() => import('./modals/TaskReasonModal.vue'))
 const ProjectModal = defineAsyncComponent(() => import('./modals/ProjectModal.vue'))
 const PropertyModal = defineAsyncComponent(() => import('./modals/PropertyModal.vue'))
 const MoveModal = defineAsyncComponent(() => import('./modals/MoveModal.vue'))
@@ -191,6 +192,9 @@ const loadError = ref<string | null>(null)
 /* ------------------------------------------------------------------ */
 
 const taskModalOpen = ref<boolean>(false)
+const reasonTask = ref<Task | null>(null)
+const reasonStatus = ref<'skipped' | 'cancelled'>('skipped')
+const reasonModalOpen = ref(false)
 const editingTask = ref<Task | null>(null)
 const taskModalDate = ref<string>('')
 const taskModalInitialTitle = ref<string>('')
@@ -223,6 +227,7 @@ const changePasswordModalOpen = ref<boolean>(false)
 const isAnyModalOpen = computed<boolean>(
   () =>
     taskModalOpen.value ||
+    reasonModalOpen.value ||
     projectModalOpen.value ||
     propertyModalOpen.value ||
     moveModalOpen.value ||
@@ -598,6 +603,7 @@ async function saveTask(payload: {
   id?: string
   title: string
   description: string
+  notes: string
   projectId: string
   date: string
 }): Promise<void> {
@@ -605,6 +611,7 @@ async function saveTask(payload: {
     await updateTask(payload.id, {
       title: payload.title,
       description: payload.description,
+      notes: payload.notes,
       projectId: payload.projectId,
       date: payload.date,
     })
@@ -612,6 +619,7 @@ async function saveTask(payload: {
     await addTask({
       title: payload.title,
       description: payload.description,
+      notes: payload.notes,
       projectId: payload.projectId,
       date: payload.date,
     })
@@ -633,8 +641,25 @@ async function executeMove(task: Task, date: string): Promise<void> {
   moveModalOpen.value = false
 }
 
-async function updateTaskNotes(task: Task, notes: string): Promise<void> {
-  await updateTask(task.id, { notes })
+function openReasonModal(task: Task, status: 'skipped' | 'cancelled'): void {
+  if (task.status === 'cancelled' || task.status === 'skipped') return
+  reasonTask.value = task
+  reasonStatus.value = status
+  reasonModalOpen.value = true
+}
+
+function requestSkipTask(task: Task): void {
+  openReasonModal(task, 'skipped')
+}
+
+function requestCancelTask(task: Task): void {
+  openReasonModal(task, 'cancelled')
+}
+
+async function saveTaskReason(reason: string): Promise<void> {
+  if (!reasonTask.value) throw new Error('No task selected')
+  if (reasonStatus.value === 'skipped') await skipTask(reasonTask.value, reason)
+  else await cancelTask(reasonTask.value, reason)
 }
 
 /* ------------------------------------------------------------------ */
@@ -673,12 +698,11 @@ provideDayActions({
   editTask: handleEditTask,
   moveTask: handleMoveTask,
   toggleTaskStatus: toggleTaskStatus,
-  cancelTask: cancelTask,
+  cancelTask: requestCancelTask,
   restoreTask: restoreTask,
-  skipTask: skipTask,
+  skipTask: requestSkipTask,
   unskipTask: unskipTask,
   deleteTask: deleteTask,
-  updateTaskNotes,
 })
 
 async function onDropTask(event: DragEvent, date: string): Promise<void> {
@@ -1125,10 +1149,9 @@ function handlePasswordChanged(): void {
             @edit-task="handleEditTask"
             @move-task="handleMoveTask"
             @toggle-task-status="toggleTaskStatus"
-            @cancel-task="cancelTask"
+            @cancel-task="requestCancelTask"
             @restore-task="restoreTask"
             @delete-task="deleteTask"
-            @update-task-notes="updateTaskNotes"
             @update-day-note="updateDayNote"
             @update-property-value="updatePropertyValue"
             @drop-task="onDropTask"
@@ -1160,6 +1183,14 @@ function handlePasswordChanged(): void {
         :initial-title="taskModalInitialTitle"
         @close="taskModalOpen = false"
         @save="saveTask"
+      />
+
+      <TaskReasonModal
+        :show="reasonModalOpen"
+        :task="reasonTask"
+        :status="reasonStatus"
+        :save="saveTaskReason"
+        @close="reasonModalOpen = false"
       />
 
       <ProjectModal

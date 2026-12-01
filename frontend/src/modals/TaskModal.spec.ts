@@ -41,6 +41,40 @@ const baseProps = {
 }
 
 describe('TaskModal', () => {
+  it('creates notes independently of description, defaulting to empty notes', async () => {
+    const wrapper = mount(TaskModal, { props: baseProps })
+    await wrapper.get('#task-title').setValue('Investigate')
+    await wrapper.get('form').trigger('submit')
+    expect(wrapper.emitted('save')?.[0]?.[0]).toMatchObject({ notes: '' })
+    await wrapper.get('#task-description').setValue('Initial requirements')
+    await wrapper.get('#task-notes').setValue('Progress\nResult')
+    await wrapper.get('form').trigger('submit')
+    expect(wrapper.emitted('save')?.[1]?.[0]).toMatchObject({
+      description: 'Initial requirements', notes: 'Progress\nResult',
+    })
+    expect(wrapper.get('#task-description').attributes('aria-describedby')).toBe('task-description-help')
+    expect(wrapper.get('#task-notes').attributes('aria-describedby')).toBe('task-notes-help')
+    await wrapper.setProps({ show: false })
+    await wrapper.setProps({ show: true })
+    expect((wrapper.get('#task-notes').element as HTMLTextAreaElement).value).toBe('')
+    wrapper.unmount()
+  })
+
+  it('preserves existing notes exactly when editing and saves new progress text', async () => {
+    const notes = '  Existing\n\ncontext  '
+    const wrapper = mount(TaskModal, { props: { ...baseProps, task: {
+      id: 't1', title: 'Existing', description: 'Intent', projectId: '', date: baseProps.date,
+      status: 'completed', notes, createdAt: now, updatedAt: now,
+    } } })
+    expect((wrapper.get('#task-notes').element as HTMLTextAreaElement).value).toBe(notes)
+    await wrapper.get('form').trigger('submit')
+    expect(wrapper.emitted('save')?.[0]?.[0]).toMatchObject({ notes, description: 'Intent' })
+    await wrapper.get('#task-notes').setValue(`${notes}\nFinished`)
+    await wrapper.get('form').trigger('submit')
+    expect(wrapper.emitted('save')?.[1]?.[0]).toMatchObject({ notes: `${notes}\nFinished` })
+    wrapper.unmount()
+  })
+
   it('renders a native date input when calendar is "gregorian"', () => {
     const wrapper = mount(TaskModal, { props: baseProps })
     expect(wrapper.find('input[type="date"]').exists()).toBe(true)

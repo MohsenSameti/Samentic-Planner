@@ -47,6 +47,12 @@ export const CreateTaskSchema = TaskSchema.omit({
 
 export const UpdateTaskSchema = TaskSchema.partial();
 
+// A command payload only; reasons are appended to Task.notes, never stored separately.
+export const TaskStatusChangeSchema = z.object({
+  status: z.enum(['skipped', 'cancelled']),
+  reason: z.string().default(''),
+});
+
 // --- Properties --------------------------------------------------------
 
 export const PropertySchema = z.object({

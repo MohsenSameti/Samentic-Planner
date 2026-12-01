@@ -61,6 +61,7 @@ function mountApp() {
     global: {
       stubs: {
         TaskModal: true,
+        TaskReasonModal: true,
         ProjectModal: true,
         PropertyModal: true,
         MoveModal: true,
