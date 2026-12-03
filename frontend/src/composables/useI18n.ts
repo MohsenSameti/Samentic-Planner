@@ -3,6 +3,7 @@ import type { Language } from '../types'
 import {
   formatDeleteProjectConfirm,
   formatDeletePropertyConfirm,
+  formatDeleteTaskConfirm,
   translate,
   translateText,
   type MessageKey,
@@ -52,6 +53,7 @@ export function useI18n(): {
   translateText: (source: string) => string
   formatDeleteProject: (projectName: string, taskCount: number) => string
   formatDeleteProperty: (propertyName: string) => string
+  formatDeleteTask: (taskTitle: string) => string
 } {
   return {
     language,
@@ -63,5 +65,7 @@ export function useI18n(): {
       formatDeleteProjectConfirm(language.value, projectName, taskCount),
     formatDeleteProperty: (propertyName: string): string =>
       formatDeletePropertyConfirm(language.value, propertyName),
+    formatDeleteTask: (taskTitle: string): string =>
+      formatDeleteTaskConfirm(language.value, taskTitle),
   }
 }

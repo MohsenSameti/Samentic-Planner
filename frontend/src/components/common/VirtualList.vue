@@ -26,7 +26,7 @@
 import {
   computed,
   onBeforeUnmount,
-  onMounted,
+  onUpdated,
   reactive,
   ref,
   watch,
@@ -49,6 +49,8 @@ const props = withDefaults(
     overscan?: number
     /** Skip virtualization below this count. */
     threshold?: number
+    /** Optional shared scroll owner; the list then occupies its full content height. */
+    scrollElement?: HTMLElement | null
   }>(),
   { overscan: 10, threshold: 50 },
 )
@@ -62,7 +64,17 @@ const shouldVirtualize = computed<boolean>(() => props.items.length > props.thre
 const containerRef = ref<HTMLElement | null>(null)
 const scrollTop = ref(0)
 const containerHeight = ref(0)
-let containerResizeObserver: ResizeObserver | null = null
+
+function updateViewport(): void {
+  const node = containerRef.value
+  const owner = props.scrollElement ?? node
+  if (!node || !owner) return
+  containerHeight.value = owner.clientHeight
+  // Account for quick-add or other content before this list in the owner.
+  scrollTop.value = props.scrollElement
+    ? owner.getBoundingClientRect().top + owner.clientTop - node.getBoundingClientRect().top
+    : owner.scrollTop
+}
 
 /**
  * Per-item measured heights keyed by `id`. Falls back to
@@ -107,30 +119,28 @@ function heightFor(item: Item): number {
   return measuredHeights.get(item.id) ?? props.itemHeight
 }
 
-function handleScroll(event: Event): void {
-  const target = event.target as HTMLElement | null
-  if (target) scrollTop.value = target.scrollTop
-}
-
-onMounted(() => {
-  if (!shouldVirtualize.value) return
-  const node = containerRef.value
-  if (node) {
-    containerResizeObserver = new ResizeObserver(entries => {
-      for (const entry of entries) {
-        containerHeight.value = entry.contentRect.height
-      }
+watch(
+  [containerRef, () => props.scrollElement, shouldVirtualize],
+  ([node, externalOwner, virtualized], _previous, onCleanup) => {
+    if (!node || !virtualized) return
+    const owner = externalOwner ?? node
+    const observer = new ResizeObserver(() => updateViewport())
+    observer.observe(owner)
+    if (externalOwner) observer.observe(node)
+    owner.addEventListener('scroll', updateViewport, { passive: true })
+    updateViewport()
+    onCleanup(() => {
+      observer.disconnect()
+      owner.removeEventListener('scroll', updateViewport)
     })
-    containerResizeObserver.observe(node)
-    containerHeight.value = node.clientHeight
-  }
-})
+  },
+  { flush: 'post' },
+)
+
+// Sibling content (such as quick-add) can move the list without resizing it.
+onUpdated(updateViewport)
 
 onBeforeUnmount(() => {
-  if (containerResizeObserver) {
-    containerResizeObserver.disconnect()
-    containerResizeObserver = null
-  }
   for (const ro of rowObservers.values()) ro.disconnect()
   rowObservers.clear()
 })
@@ -162,22 +172,23 @@ const totalHeight = computed<number>(() => {
   return (offsets[last] ?? 0) + heightFor(lastItem)
 })
 
-/**
- * Visible range. Uses `props.itemHeight` as the *initial estimate*
- * for windowing math (a faster-than-binary-search approximation is
- * overkill for the planner's small N), then the measured heights
- * fine-tune placement via the offset map. Overscan still works
- * because we always include extra rows above + below.
- */
+/** Find visible rows from measured offsets so short or tall cards leave no gaps. */
 const visibleRange = computed<{ start: number; end: number }>(() => {
-  const overscan = props.overscan
-  const est = props.itemHeight
-  const start = Math.max(0, Math.floor(scrollTop.value / est) - overscan)
-  const end = Math.min(
-    itemCount.value,
-    Math.ceil((scrollTop.value + containerHeight.value) / est) + overscan,
-  )
-  return { start, end }
+  const offsets = itemOffsets.value
+  const top = scrollTop.value
+  const bottom = top + containerHeight.value
+  let first = 0
+  while (first < itemCount.value) {
+    const item = props.items[first]
+    if (item && (offsets[first] ?? 0) + heightFor(item) > top) break
+    first++
+  }
+  let end = first
+  while (end < itemCount.value && (offsets[end] ?? 0) < bottom) end++
+  return {
+    start: Math.max(0, first - props.overscan),
+    end: Math.min(itemCount.value, end + props.overscan),
+  }
 })
 
 const virtualizedItems = computed<Item[]>(() =>
@@ -188,14 +199,11 @@ function itemOffsetStyle(index: number): CSSProperties {
   const realIndex = visibleRange.value.start + index
   const offsets = itemOffsets.value
   const top = offsets[realIndex] ?? 0
-  const item = props.items[realIndex]
-  const height = item ? heightFor(item) : props.itemHeight
   return {
     position: 'absolute',
     top: 0,
     insetInlineStart: 0,
     width: '100%',
-    height: `${height}px`,
     transform: `translateY(${top}px)`,
   }
 }
@@ -233,8 +241,9 @@ function setRowRef(id: string, el: Element | null): void {
 
 const containerStyle = computed<CSSProperties>(() => ({
   position: 'relative',
-  overflowY: 'auto',
-  height: '100%',
+  overflowY: props.scrollElement ? 'visible' : 'auto',
+  height: props.scrollElement ? 'auto' : '100%',
+  flexShrink: props.scrollElement ? 0 : undefined,
 }))
 
 const wrapperStyle = computed<CSSProperties>(() => ({
@@ -255,7 +264,6 @@ const plainItems = computed<Item[]>(() => [...props.items])
     ref="containerRef"
     class="virtual-list-container"
     :style="containerStyle"
-    @scroll.passive="handleScroll"
   >
     <div class="virtual-list-wrapper" :style="wrapperStyle">
       <div

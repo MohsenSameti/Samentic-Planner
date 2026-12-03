@@ -86,6 +86,7 @@ const {
   translateText,
   formatDeleteProject,
   formatDeleteProperty,
+  formatDeleteTask,
 } = useI18n()
 const manualCalendarOverride = ref<Calendar | null>(loadManualCalendarOverride())
 const calendar = ref<Calendar>(resolveCalendarForLanguage(language.value, manualCalendarOverride.value))
@@ -702,7 +703,7 @@ provideDayActions({
   restoreTask: restoreTask,
   skipTask: requestSkipTask,
   unskipTask: unskipTask,
-  deleteTask: deleteTask,
+  deleteTask: requestDeleteTask,
 })
 
 async function onDropTask(event: DragEvent, date: string): Promise<void> {
@@ -800,6 +801,19 @@ function confirmDeleteProperty(property: Property): void {
   }
   propertyModalOpen.value = false
   deleteModalOpen.value = true
+}
+
+function requestDeleteTask(task: Task): void {
+  deleteMessage.value = formatDeleteTask(task.title)
+  pendingDelete = async () => {
+    await deleteTask(task)
+  }
+  deleteModalOpen.value = true
+}
+
+function cancelDelete(): void {
+  pendingDelete = null
+  deleteModalOpen.value = false
 }
 
 async function executeDelete(): Promise<void> {
@@ -1151,7 +1165,7 @@ function handlePasswordChanged(): void {
             @toggle-task-status="toggleTaskStatus"
             @cancel-task="requestCancelTask"
             @restore-task="restoreTask"
-            @delete-task="deleteTask"
+            @delete-task="requestDeleteTask"
             @update-day-note="updateDayNote"
             @update-property-value="updatePropertyValue"
             @drop-task="onDropTask"
@@ -1220,7 +1234,7 @@ function handlePasswordChanged(): void {
       <DeleteConfirmModal
         :show="deleteModalOpen"
         :message="deleteMessage"
-        @close="deleteModalOpen = false"
+        @close="cancelDelete"
         @confirm="executeDelete"
       />
 

@@ -11,7 +11,7 @@ vi.mock('./api', async importOriginal => {
   const actual = await importOriginal<typeof import('./api')>()
   return { ...actual, api: { ...actual.api,
     authStatus: vi.fn().mockResolvedValue({ authenticated: true, setupRequired: false }),
-    getState: vi.fn(), createTask: vi.fn(), updateTask: vi.fn(), changeTaskStatus: vi.fn(),
+    getState: vi.fn(), createTask: vi.fn(), updateTask: vi.fn(), changeTaskStatus: vi.fn(), deleteTask: vi.fn(),
   } }
 })
 const task: Task = {
@@ -86,6 +86,47 @@ describe('App task notes and lifecycle reasons', () => {
     expect(wrapper.get('.task-card').text()).not.toContain('Latest notes')
     await wrapper.get('.task-content').trigger('click')
     expect((wrapper.get('#task-notes').element as HTMLTextAreaElement).value).toBe('Latest notes\nSkip reason: Custom reason')
+  })
+
+  it('requires confirmation before deleting a cancelled task from the tray', async () => {
+    const cancelledTask: Task = {
+      ...task,
+      status: 'cancelled',
+      notes: 'Original notes\nCancel reason: Duplicate',
+    }
+    vi.mocked(api.getState).mockResolvedValue({
+      ...structuredClone(state),
+      tasks: [cancelledTask],
+    })
+    vi.mocked(api.deleteTask).mockResolvedValue({ success: true })
+
+    const wrapper = await render()
+    await wrapper.get('.day-column.today .day-header-text').trigger('click')
+    await flushPromises()
+    expect(wrapper.find('.day-view').exists()).toBe(true)
+    expect(wrapper.find('.task-card').exists()).toBe(false)
+    await wrapper.get('.cancelled-tray-toggle').trigger('click')
+    const card = wrapper.get('.task-card.cancelled')
+    expect(card.text()).not.toContain('Duplicate')
+    expect(card.text()).not.toContain('Original notes')
+
+    await card.get('button[aria-label="Delete: Investigate"]').trigger('click')
+    await flushPromises()
+    expect(api.deleteTask).not.toHaveBeenCalled()
+    expect(wrapper.get('[role="dialog"]').text()).toContain('This task cannot be recovered.')
+
+    await wrapper.get('[role="dialog"] .btn-secondary').trigger('click')
+    await flushPromises()
+    expect(api.deleteTask).not.toHaveBeenCalled()
+    expect(wrapper.find('.task-card.cancelled').exists()).toBe(true)
+
+    await wrapper.get('.task-card.cancelled button[aria-label="Delete: Investigate"]').trigger('click')
+    await flushPromises()
+    await wrapper.get('[role="dialog"] .btn-danger').trigger('click')
+    await flushPromises()
+    expect(api.deleteTask).toHaveBeenCalledWith(cancelledTask.id)
+    expect(wrapper.find('.task-card.cancelled').exists()).toBe(false)
+    expect(wrapper.find('.cancelled-tray-toggle').exists()).toBe(false)
   })
 
   it('dismisses cancellation with Escape in day view without changing status or leaving day view', async () => {

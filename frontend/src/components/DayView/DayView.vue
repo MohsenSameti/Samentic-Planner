@@ -112,6 +112,14 @@ const emit = defineEmits<{
  * `tasksForDay` directly without re-filtering.
  */
 const tasksForDay = computed<Task[]>(() => {
+  return filteredTasksForDay.value.filter(task => task.status !== 'cancelled')
+})
+
+const cancelledTasksForDay = computed<Task[]>(() => {
+  return filteredTasksForDay.value.filter(task => task.status === 'cancelled')
+})
+
+const filteredTasksForDay = computed<Task[]>(() => {
   const day = props.date
   const filtered: Task[] = []
   for (const t of props.tasks) {
@@ -119,9 +127,13 @@ const tasksForDay = computed<Task[]>(() => {
     if (props.selectedProject !== 'all' && t.projectId !== props.selectedProject) continue
     filtered.push(t)
   }
-  // Apply the canonical status-bucket order so the focused day
-  // matches the per-day column in `WeekView`. See utils/taskSort.ts.
   return filtered.sort(compareTasksByStatus)
+})
+
+const cancelledTrayOpen = ref<boolean>(false)
+
+watch(() => cancelledTasksForDay.value.length, count => {
+  if (count === 0) cancelledTrayOpen.value = false
 })
 
 /** Resolves the current value of this day's property (or 0 when unset). */
@@ -167,6 +179,7 @@ const quickAddOpen = ref<boolean>(false)
 // even if DayView is reused without unmounting.
 watch(() => props.date, () => {
   quickAddOpen.value = false
+  cancelledTrayOpen.value = false
 })
 
 const projectsList = computed<Project[]>(() => Array.from(props.projects.values()))
@@ -402,7 +415,7 @@ function onDeleteTask(task: Task): void {
             @restore="onRestoreTask(task)"
             @delete="onDeleteTask(task)"
           />
-          <div v-if="tasksForDay.length === 0 && !quickAddOpen" class="day-view-empty">
+          <div v-if="tasksForDay.length === 0 && cancelledTasksForDay.length === 0 && !quickAddOpen" class="day-view-empty">
             <svg
               xmlns="http://www.w3.org/2000/svg"
               viewBox="0 0 24 24"
@@ -418,6 +431,36 @@ function onDeleteTask(task: Task): void {
             </svg>
             <p>{{ t('No tasks for this day') }}</p>
           </div>
+          <section v-if="cancelledTasksForDay.length > 0" class="cancelled-tray">
+            <button
+              class="cancelled-tray-toggle"
+              type="button"
+              :aria-expanded="cancelledTrayOpen"
+              :aria-label="`${cancelledTrayOpen ? t('Hide cancelled tasks') : t('Show cancelled tasks')} (${cancelledTasksForDay.length})`"
+              :aria-controls="`cancelled-tray-${date}`"
+              @click="cancelledTrayOpen = !cancelledTrayOpen"
+            >
+              <svg viewBox="0 0 24 24" aria-hidden="true" focusable="false">
+                <polyline points="9 18 15 12 9 6" />
+              </svg>
+              <span>{{ cancelledTasksForDay.length }} {{ t('cancelled') }}</span>
+            </button>
+            <div v-if="cancelledTrayOpen" :id="`cancelled-tray-${date}`" class="cancelled-tray-items">
+              <TaskCard
+                v-for="task in cancelledTasksForDay"
+                :key="task.id"
+                :task="task"
+                :project="projects.get(task.projectId) ?? null"
+                cancelled-tray
+                @edit="onEditTask(task)"
+                @move="onMoveTask(task)"
+                @toggle-status="onToggleTaskStatus(task)"
+                @cancel="onCancelTask(task)"
+                @restore="onRestoreTask(task)"
+                @delete="onDeleteTask(task)"
+              />
+            </div>
+          </section>
         </div>
       </div>
 
@@ -678,6 +721,84 @@ function onDeleteTask(task: Task): void {
   flex-direction: column;
   gap: var(--space-2);
   min-height: 96px;
+}
+
+/* The archive shelf remains in the task list flow; it never creates a nested scroller. */
+.cancelled-tray {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+  border-top: 1px solid var(--border);
+  padding-top: var(--space-2);
+}
+
+.cancelled-tray-toggle {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  width: 100%;
+  min-height: 36px;
+  padding: var(--space-1) var(--space-2);
+  border: 0;
+  border-radius: 4px;
+  background: transparent;
+  color: var(--text-secondary);
+  font: inherit;
+  font-size: 0.75rem;
+  text-align: start;
+  cursor: pointer;
+}
+
+.cancelled-tray-toggle:hover {
+  background: var(--bg);
+  color: var(--text-primary);
+}
+
+.cancelled-tray-toggle:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
+
+.cancelled-tray-toggle svg {
+  width: 14px;
+  height: 14px;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 2;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+  transform: rotate(0deg);
+  transition: transform 0.15s ease;
+}
+
+.cancelled-tray-toggle[aria-expanded="true"] svg {
+  transform: rotate(90deg);
+}
+
+:root[dir="rtl"] .cancelled-tray-toggle svg {
+  transform: rotate(180deg);
+}
+
+:root[dir="rtl"] .cancelled-tray-toggle[aria-expanded="true"] svg {
+  transform: rotate(90deg);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .cancelled-tray-toggle svg {
+    transition: none;
+  }
+}
+
+.cancelled-tray-items {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+}
+
+@media (max-width: 768px) {
+  .cancelled-tray-toggle {
+    min-height: 44px;
+  }
 }
 
 .day-view-empty {

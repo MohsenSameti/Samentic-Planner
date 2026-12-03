@@ -14,7 +14,7 @@
  */
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { mount } from '@vue/test-utils'
-import { defineComponent, h } from 'vue'
+import { defineComponent, h, nextTick, type PropType } from 'vue'
 import VirtualList from './VirtualList.vue'
 
 interface RowItem {
@@ -69,6 +69,7 @@ const Harness = defineComponent({
     itemHeight: { type: Number, default: 80 },
     threshold: { type: Number, default: 50 },
     items: { type: Array as () => RowItem[], required: true },
+    scrollElement: { type: Object as PropType<HTMLElement>, default: undefined },
   },
   components: { VirtualList },
   setup(props) {
@@ -78,6 +79,7 @@ const Harness = defineComponent({
         itemHeight: props.itemHeight,
         threshold: props.threshold,
         overscan: 0,
+        scrollElement: props.scrollElement,
       }, {
         default: (slot: { item: RowItem }) =>
           h('div', {
@@ -98,24 +100,26 @@ function itemsWithHeights(n: number, baseHeight = 80): RowItem[] {
   }))
 }
 
-/** Fire the most recent container observer (height entry). */
-function setContainerHeight(h: number): void {
-  const last = observers[observers.length - 1]
-  if (!last) throw new Error('No ResizeObserver captured')
-  last.fire([{ target: document.body, contentRect: { height: h, width: 100 } }])
+/** Give the observed viewport a layout height, then fire its resize callback. */
+async function setContainerHeight(height: number): Promise<void> {
+  await nextTick()
+  for (const observer of observers) {
+    for (const [target] of observer.observe.mock.calls) {
+      if (target instanceof HTMLElement && target.classList.contains('virtual-list-container')) {
+        Object.defineProperty(target, 'clientHeight', { value: height, configurable: true })
+        observer.fire([{ target, contentRect: { height, width: 100 } }])
+        return
+      }
+    }
+  }
+  throw new Error('No viewport ResizeObserver captured')
 }
 
-/** Fire a per-row observer with a measured height. */
+/** Deliver a resize only to the observer registered for this row. */
 function measureRow(el: Element, height: number): void {
-  // Find the observer that's observing this element.
-  for (const obs of observers) {
-    // ResizeObserverStub stores the callback bound to `this`; we
-    // only have access to the wrapping object. The component's
-    // own observe() call doesn't expose the target back to us, so
-    // we fall back to firing ALL observers with the row's
-    // measured height — only the matching one will mutate state.
-    obs.fire([{ target: el, contentRect: { height, width: 100 } }])
-  }
+  const observer = observers.find(candidate => candidate.observe.mock.calls.some(([target]) => target === el))
+  if (!observer) throw new Error('Missing row observer')
+  observer.fire([{ target: el, contentRect: { height, width: 100 } }])
 }
 
 describe('VirtualList — plain path (below threshold)', () => {
@@ -133,15 +137,47 @@ describe('VirtualList — plain path (below threshold)', () => {
   })
 })
 
+describe('VirtualList — external scroll owner', () => {
+  it('follows the owner scroll with content before the list and cleans up its listener', async () => {
+    const owner = document.createElement('div')
+    Object.defineProperty(owner, 'clientHeight', { value: 320 })
+    vi.spyOn(owner, 'getBoundingClientRect').mockReturnValue(new DOMRect(0, 0, 200, 320))
+    const wrapper = mount(Harness, { props: { items: itemsWithHeights(60), scrollElement: owner } })
+    const list = wrapper.get('.virtual-list-container').element
+    vi.spyOn(list, 'getBoundingClientRect').mockImplementation(() => new DOMRect(0, 120 - owner.scrollTop, 200, 4800))
+
+    owner.scrollTop = 280
+    owner.dispatchEvent(new Event('scroll'))
+    await wrapper.vm.$nextTick()
+    expect(wrapper.findAll('.row').map(row => row.attributes('data-id'))).toEqual(['r2', 'r3', 'r4', 'r5'])
+
+    const removeListener = vi.spyOn(owner, 'removeEventListener')
+    wrapper.unmount()
+    expect(removeListener).toHaveBeenCalledWith('scroll', expect.any(Function))
+  })
+})
+
 describe('VirtualList — virtualized path (above threshold, spec §20)', () => {
   const ITEMS = itemsWithHeights(60)
   const THRESHOLD = 50
+
+  it('starts observing when a plain list grows past the threshold', async () => {
+    const wrapper = mount(Harness, { props: { items: itemsWithHeights(5) } })
+    await wrapper.setProps({ items: itemsWithHeights(60) })
+    await setContainerHeight(320)
+    await wrapper.vm.$nextTick()
+    const container = wrapper.get('.virtual-list-container')
+    ;(container.element as HTMLElement).scrollTop = 800
+    await container.trigger('scroll')
+    expect(wrapper.find('.row[data-id="r10"]').exists()).toBe(true)
+    wrapper.unmount()
+  })
 
   it('renders only the visible window plus overscan', async () => {
     const wrapper = mount(Harness, { props: { items: ITEMS, threshold: THRESHOLD } })
     // Trigger the container's ResizeObserver so the visible-range
     // computation has a height to work with.
-    setContainerHeight(500)
+    await setContainerHeight(500)
     await wrapper.vm.$nextTick()
     const rendered = wrapper.findAll('.row').length
     expect(rendered).toBeGreaterThan(0)
@@ -150,9 +186,8 @@ describe('VirtualList — virtualized path (above threshold, spec §20)', () => 
 
   it('uses measured heights to compute cumulative offsets', async () => {
     const wrapper = mount(Harness, { props: { items: ITEMS, threshold: THRESHOLD } })
-    // The container's ResizeObserver is the *first* one captured
-    // (per-row observers come later as rows mount).
-    setContainerHeight(500)
+    // Measure the viewport before reporting each visible row's real height.
+    await setContainerHeight(500)
     await wrapper.vm.$nextTick()
 
     // Find each row's DOM element and feed its measured height
@@ -183,11 +218,25 @@ describe('VirtualList — virtualized path (above threshold, spec §20)', () => 
     expect(secondTop).toBeCloseTo(firstHeight, 0)
   })
 
+  it('keeps filling the viewport when measured rows are shorter than the estimate', async () => {
+    const wrapper = mount(Harness, { props: { items: ITEMS } })
+    await setContainerHeight(500)
+    await wrapper.vm.$nextTick()
+
+    for (const row of wrapper.findAll('.virtual-list-item')) {
+      measureRow(row.element, 20)
+    }
+    await wrapper.vm.$nextTick()
+
+    expect(wrapper.find('.row[data-id="r7"]').exists()).toBe(true)
+    wrapper.unmount()
+  })
+
   it('falls back to props.itemHeight for rows that have not been measured', async () => {
     const wrapper = mount(Harness, {
       props: { items: ITEMS, threshold: THRESHOLD, itemHeight: 80 },
     })
-    setContainerHeight(500)
+    await setContainerHeight(500)
     await wrapper.vm.$nextTick()
     // Do NOT measure any row. Every offset must still be a valid
     // (cumulative-fallback) position so the user sees no

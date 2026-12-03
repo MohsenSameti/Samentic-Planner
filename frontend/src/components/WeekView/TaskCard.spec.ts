@@ -936,6 +936,36 @@ describe('TaskCard', () => {
   })
 
   describe('card click inspection (spec 16)', () => {
+    it('provides editor access for cancelled tray cards without duplicating the Edit control', async () => {
+      const cancelledTask: Task = {
+        ...baseTask,
+        status: 'cancelled',
+        notes: 'Cancellation reason must stay in the editor',
+      }
+      const { wrapper, actions } = mountWithActions(TaskCard, {
+        props: { task: cancelledTask, project: baseProject, cancelledTray: true },
+      })
+
+      const content = wrapper.get('.task-content')
+      expect(content.attributes('role')).toBeUndefined()
+      expect(wrapper.find('button[aria-label="Edit: Test Task"]').exists()).toBe(true)
+      expect(wrapper.text()).not.toContain('Cancellation reason must stay in the editor')
+      await content.trigger('click')
+      expect(actions.editTask).toHaveBeenCalledWith(cancelledTask)
+    })
+
+    it('provides one-click Restore and Delete actions on cancelled tray cards', async () => {
+      const cancelledTask: Task = { ...baseTask, status: 'cancelled' }
+      const { wrapper, actions } = mountWithActions(TaskCard, {
+        props: { task: cancelledTask, project: baseProject, cancelledTray: true },
+      })
+
+      await wrapper.get('button[aria-label="Restore: Test Task"]').trigger('click')
+      await wrapper.get('button[aria-label="Delete: Test Task"]').trigger('click')
+      expect(actions.restoreTask).toHaveBeenCalledWith(cancelledTask)
+      expect(actions.deleteTask).toHaveBeenCalledWith(cancelledTask)
+    })
+
     it('calls editTask when clicking the task card content', async () => {
       const { wrapper, actions } = mountWithActions(TaskCard, {
         props: { task: baseTask, project: baseProject },

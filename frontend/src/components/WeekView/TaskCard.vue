@@ -8,6 +8,8 @@ const props = defineProps<{
   task: Task
   /** Resolved project for the badge; `null` when the task has no project. */
   project: Project | null
+  /** Render the card as a member of the cancelled tray with direct actions. */
+  cancelledTray?: boolean
   /**
    * True while the task's `updateTask` save is in flight (spec §14).
    * Drives a subtle visual state so the user knows the drag wasn't
@@ -246,7 +248,7 @@ onUnmounted(() => {
 /* ------------------------------------------------------------------ */
 
 function handleEdit(): void {
-  if (props.task.status === 'cancelled') return
+  if (props.task.status === 'cancelled' && !props.cancelledTray) return
   actions?.editTask(props.task)
   closeMenu()
 }
@@ -294,13 +296,14 @@ function handleToggleStatus(): void {
 <template>
   <div
     class="task-card"
-    :class="statusClass"
+    :class="{ ...statusClass, 'cancelled-tray-card': cancelledTray }"
     :draggable="task.status !== 'cancelled'"
     :aria-busy="pending ? 'true' : undefined"
     @dragstart="handleDragStart"
   >
     <div class="task-main">
       <div
+        v-if="!cancelledTray"
         class="task-checkbox"
         :class="{ checked: checkboxState === 'checked', indeterminate: checkboxState === 'indeterminate' }"
         role="checkbox"
@@ -355,7 +358,42 @@ function handleToggleStatus(): void {
           <span class="task-project-name">{{ project.name }}</span>
         </div>
       </div>
-      <div class="task-menu-wrapper">
+      <div v-if="cancelledTray" class="cancelled-task-actions">
+        <button
+          class="cancelled-task-action"
+          type="button"
+          :aria-label="`${t('Edit')}: ${task.title}`"
+          @click.stop="handleEdit"
+        >
+          <svg viewBox="0 0 24 24" aria-hidden="true" focusable="false">
+            <path d="M11 4H4a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h14a2 2 0 0 0 2-2v-7" />
+            <path d="M18.5 2.5a2.121 2.121 0 0 1 3 3L12 15l-4 1 1-4 9.5-9.5z" />
+          </svg>
+        </button>
+        <button
+          class="cancelled-task-action restore"
+          type="button"
+          :aria-label="`${t('Restore')}: ${task.title}`"
+          @click.stop="handleRestore"
+        >
+          <svg viewBox="0 0 24 24" aria-hidden="true" focusable="false">
+            <polyline points="1 4 1 10 7 10" />
+            <path d="M3.51 15a9 9 0 1 0 2.13-9.36L1 10" />
+          </svg>
+        </button>
+        <button
+          class="cancelled-task-action danger"
+          type="button"
+          :aria-label="`${t('Delete')}: ${task.title}`"
+          @click.stop="handleDelete"
+        >
+          <svg viewBox="0 0 24 24" aria-hidden="true" focusable="false">
+            <polyline points="3 6 5 6 21 6" />
+            <path d="M19 6v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6m3 0V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2" />
+          </svg>
+        </button>
+      </div>
+      <div v-if="!cancelledTray" class="task-menu-wrapper">
         <button
           ref="menuAnchor"
           class="task-menu-btn"
@@ -756,12 +794,104 @@ function handleToggleStatus(): void {
   color: var(--danger);
 }
 
+
+.task-card.cancelled-tray-card {
+  cursor: default;
+  padding-inline: var(--space-2);
+}
+
+.task-card.cancelled-tray-card:active {
+  cursor: default;
+}
+
+.task-card.cancelled-tray-card .task-main {
+  align-items: center;
+  flex-wrap: wrap;
+}
+
+.task-card.cancelled-tray-card .task-content {
+  flex-basis: 100%;
+}
+
+.cancelled-task-actions {
+  display: flex;
+  align-items: center;
+  gap: var(--space-1);
+  flex-shrink: 0;
+}
+
+.task-card.cancelled-tray-card .cancelled-task-actions {
+  padding-inline-start: 0;
+  margin-inline-start: auto;
+  flex-shrink: 0;
+}
+
+
+.cancelled-task-action {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 32px;
+  height: 32px;
+  border: 1px solid transparent;
+  border-radius: 4px;
+  background: transparent;
+  color: var(--text-secondary);
+  cursor: pointer;
+}
+
+.cancelled-task-action:hover {
+  border-color: var(--border);
+  background: var(--surface);
+  color: var(--text-primary);
+}
+
+.cancelled-task-action:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
+
+.cancelled-task-action svg {
+  width: 16px;
+  height: 16px;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 1.8;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+
+.cancelled-task-action.danger:hover {
+  color: var(--danger);
+}
+
+
+:global(:root[dir="rtl"] .cancelled-task-action.restore svg) {
+  transform: scaleX(-1);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .cancelled-tray-toggle svg {
+    transition: none;
+  }
+}
+
 /* Mobile touch hit areas (spec 13 §5.1). */
 @media (max-width: 768px) {
   .task-menu-btn {
     opacity: 1;
     width: 44px;
     height: 44px;
+  }
+
+  .cancelled-task-action {
+    width: 44px;
+    height: 44px;
+  }
+
+  .task-card.cancelled-tray-card .cancelled-task-action {
+    min-width: 44px;
+    min-height: 44px;
   }
 
   .task-checkbox {

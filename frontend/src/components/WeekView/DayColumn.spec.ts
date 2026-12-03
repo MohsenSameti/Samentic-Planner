@@ -178,6 +178,28 @@ describe('DayColumn', () => {
     expect(wrapper.text()).toContain('Add task')
   })
 
+  it('renders a collapsed cancelled tray and reveals cancelled tasks on expansion', async () => {
+    const tasks: Task[] = [
+      { id: 'active', projectId: 'p1', title: 'Active task', description: '', date: baseProps.date, status: 'active', notes: '', createdAt: now, updatedAt: now },
+      { id: 'cancelled', projectId: 'p1', title: 'Cancelled task', description: '', date: baseProps.date, status: 'cancelled', notes: '', createdAt: now, updatedAt: now },
+    ]
+    const wrapper = mount(DayColumn, { props: { ...baseProps, tasks } })
+
+    expect(wrapper.findAll('.task-title').map(title => title.text())).toEqual(['Active task'])
+    const toggle = wrapper.get('.cancelled-tray-toggle')
+    expect(toggle.text()).toContain('1')
+    expect(toggle.attributes('aria-expanded')).toBe('false')
+
+    await toggle.trigger('click')
+    expect(toggle.attributes('aria-expanded')).toBe('true')
+    expect(wrapper.findAll('.task-title').map(title => title.text())).toEqual(['Active task', 'Cancelled task'])
+  })
+
+  it('does not render the cancelled tray when no cancelled tasks exist', () => {
+    const wrapper = mount(DayColumn, { props: baseProps })
+    expect(wrapper.find('.cancelled-tray-toggle').exists()).toBe(false)
+  })
+
   it('does not show the empty-state add-task button when there are tasks', () => {
     const task: Task = {
       id: 't1', projectId: 'p1', title: 'A', description: '',

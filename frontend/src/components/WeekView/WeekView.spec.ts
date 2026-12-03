@@ -149,6 +149,20 @@ describe('WeekView', () => {
       expect(titles).not.toContain('Task t2')
     })
 
+    it('filters cancelled tasks from trays by the selected project', () => {
+      const tasks: Task[] = [
+        { ...taskFor('p1', '2024-01-01', 'cancelled-kept'), status: 'cancelled' },
+        { ...taskFor('p2', '2024-01-01', 'cancelled-hidden'), status: 'cancelled' },
+      ]
+      const wrapper = mount(WeekView, {
+        props: { ...baseProps, tasks, selectedProject: 'p1' },
+      })
+      const toggles = wrapper.findAll('.cancelled-tray-toggle')
+      expect(toggles).toHaveLength(1)
+      expect(toggles[0]?.text()).toContain('1')
+      expect(wrapper.findAll('.task-title')).toHaveLength(0)
+    })
+
     it('reactively updates the filter when selectedProject changes', async () => {
       const tasks = [
         taskFor('p1', '2024-01-01', 't1'),
@@ -635,7 +649,7 @@ describe('WeekView', () => {
       updatedAt: createdAt,
     })
 
-    it('orders cards as active, completed, cancelled', () => {
+    it('orders primary cards as active and completed with cancelled tasks in the tray', () => {
       // Created in an arbitrary order so the test would fail if
       // creation order leaked through.
       const tasks = [
@@ -650,23 +664,43 @@ describe('WeekView', () => {
         props: { ...baseProps, tasks },
       })
       const titles = wrapper.findAll('.task-title').map(n => n.text())
-      // Group order: t-active-1 (oldest active), t-active-2 (newer
-      // active), then completed (oldest first), then cancelled
-      // (oldest first). `createdAt` ascends within each status.
+      // Primary list order is active (oldest first), then completed.
       expect(titles).toEqual([
         'Task t-active-1',
         'Task t-active-2',
         'Task t-completed-1',
         'Task t-completed-2',
-        'Task t-cancelled-1',
-        'Task t-cancelled-2',
       ])
+      expect(wrapper.get('.cancelled-tray-toggle').text()).toContain('2')
     })
 
-    it('places skipped between completed and cancelled', () => {
-      // Skipped is a "deferred" state — visible on the day but not
-      // the user's current focus. Sits below completed and above
-      // cancelled in the per-day bucket.
+    it('keeps tray expansion independent per day and resets it when trays disappear', async () => {
+      const firstDayTask = t('cancelled-first', 'cancelled', 100)
+      const secondDayTask: Task = {
+        ...t('cancelled-second', 'cancelled', 200),
+        date: '2024-01-02',
+      }
+      const tasks = [firstDayTask, secondDayTask]
+      const wrapper = mount(WeekView, { props: { ...baseProps, tasks } })
+      const columns = wrapper.findAll('.day-column')
+      const firstToggle = columns[0]!.get('.cancelled-tray-toggle')
+      const secondToggle = columns[1]!.get('.cancelled-tray-toggle')
+
+      await firstToggle.trigger('click')
+      expect(firstToggle.attributes('aria-expanded')).toBe('true')
+      expect(secondToggle.attributes('aria-expanded')).toBe('false')
+
+      await wrapper.setProps({ tasks: [] })
+      expect(wrapper.findAll('.cancelled-tray-toggle')).toHaveLength(0)
+      await wrapper.setProps({ tasks })
+      const restoredToggles = wrapper.findAll('.cancelled-tray-toggle')
+      expect(restoredToggles).toHaveLength(2)
+      expect(restoredToggles.map(toggle => toggle.attributes('aria-expanded')))
+        .toEqual(['false', 'false'])
+    })
+
+    it('places skipped after completed while cancelled tasks stay in the tray', () => {
+      // Skipped remains below completed in the primary list.
       const tasks = [
         t('t-cancelled-1', 'cancelled', 100),
         t('t-skipped-1', 'skipped', 200),
@@ -681,7 +715,7 @@ describe('WeekView', () => {
         props: { ...baseProps, tasks },
       })
       const titles = wrapper.findAll('.task-title').map(n => n.text())
-      // active (oldest first) → completed → skipped → cancelled
+      // active (oldest first) → completed → skipped
       expect(titles).toEqual([
         'Task t-active-1',
         'Task t-active-2',
@@ -689,9 +723,8 @@ describe('WeekView', () => {
         'Task t-completed-2',
         'Task t-skipped-1',
         'Task t-skipped-2',
-        'Task t-cancelled-1',
-        'Task t-cancelled-2',
       ])
+      expect(wrapper.get('.cancelled-tray-toggle').text()).toContain('2')
     })
 
     it('keeps the active sequence stable when one task is completed', async () => {

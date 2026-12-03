@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, nextTick, onBeforeUnmount, onMounted, reactive, ref } from 'vue'
+import { computed, nextTick, onBeforeUnmount, onMounted, reactive, ref, watch } from 'vue'
 import type { Task, Project, Property, PropertyValue } from '../../types'
 import { useDayActions } from '../../composables/useDayActions'
 import { useI18n } from '../../composables/useI18n'
@@ -239,7 +239,15 @@ function onOpenDay(): void {
   actions?.openDay(props.date)
 }
 
-const taskCount = computed(() => props.tasks.length)
+const taskListRef = ref<HTMLElement | null>(null)
+const taskCount = computed(() => primaryTasks.value.length)
+const primaryTasks = computed<Task[]>(() => props.tasks.filter(task => task.status !== 'cancelled'))
+const cancelledTasks = computed<Task[]>(() => props.tasks.filter(task => task.status === 'cancelled'))
+const cancelledTrayOpen = ref<boolean>(false)
+
+watch(() => cancelledTasks.value.length, count => {
+  if (count === 0) cancelledTrayOpen.value = false
+})
 
 /* ------------------------------------------------------------------ */
 /* Mobile meta footer (spec §9)                                          */
@@ -385,7 +393,7 @@ const mobileMetaAriaLabel = computed<string>(() => {
       </div>
     </div>
 
-    <div class="task-list">
+    <div ref="taskListRef" class="task-list">
       <InlineQuickAdd
         v-if="quickAddOpen"
         ref="quickAddRef"
@@ -401,10 +409,11 @@ const mobileMetaAriaLabel = computed<string>(() => {
       />
       <VirtualList
         v-if="taskCount > VIRTUAL_LIST_THRESHOLD"
-        :items="tasks"
+        :items="primaryTasks"
         :item-height="TASK_CARD_HEIGHT_PX"
         :threshold="VIRTUAL_LIST_THRESHOLD"
         :overscan="6"
+        :scroll-element="taskListRef"
         v-slot="{ item }"
       >
         <TaskCard
@@ -417,7 +426,7 @@ const mobileMetaAriaLabel = computed<string>(() => {
 
       <template v-else>
         <TaskCard
-          v-for="task in tasks"
+          v-for="task in primaryTasks"
           :key="task.id"
           :task="task"
           :project="projects.get(task.projectId) ?? null"
@@ -440,6 +449,32 @@ const mobileMetaAriaLabel = computed<string>(() => {
         <span class="empty-state-add-icon" aria-hidden="true">+</span>
         <span class="empty-state-add-text">{{ t('Add task') }}</span>
       </button>
+
+      <section v-if="cancelledTasks.length > 0" class="cancelled-tray">
+        <button
+          class="cancelled-tray-toggle"
+          type="button"
+          :aria-expanded="cancelledTrayOpen"
+          :aria-label="`${cancelledTrayOpen ? t('Hide cancelled tasks') : t('Show cancelled tasks')} (${cancelledTasks.length})`"
+          :aria-controls="`cancelled-tray-${date}`"
+          @click="cancelledTrayOpen = !cancelledTrayOpen"
+        >
+          <svg viewBox="0 0 24 24" aria-hidden="true" focusable="false">
+            <polyline points="9 18 15 12 9 6" />
+          </svg>
+          <span>{{ cancelledTasks.length }} {{ t('cancelled') }}</span>
+        </button>
+        <div v-if="cancelledTrayOpen" :id="`cancelled-tray-${date}`" class="cancelled-tray-items">
+          <TaskCard
+            v-for="task in cancelledTasks"
+            :key="task.id"
+            :task="task"
+            :project="projects.get(task.projectId) ?? null"
+            :pending="pendingTaskIds.has(task.id)"
+            cancelled-tray
+          />
+        </div>
+      </section>
     </div>
 
     <!-- Day Properties -->
@@ -708,6 +743,89 @@ const mobileMetaAriaLabel = computed<string>(() => {
   flex-direction: column;
   gap: var(--space-2);
   min-height: 0;
+}
+
+/* Rows and the archive shelf keep their content height in the shared scroller. */
+.task-list > * {
+  flex-shrink: 0;
+}
+
+/* Cancelled tasks stay in the list's scroll flow as a quiet archive shelf. */
+.cancelled-tray {
+  border-top: 1px solid var(--border);
+  padding-top: var(--space-2);
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+}
+
+.cancelled-tray-toggle {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  width: 100%;
+  min-height: 36px;
+  padding: var(--space-1) var(--space-2);
+  border: 0;
+  border-radius: 4px;
+  background: transparent;
+  color: var(--text-secondary);
+  font: inherit;
+  font-size: 0.75rem;
+  text-align: start;
+  cursor: pointer;
+}
+
+.cancelled-tray-toggle:hover {
+  background: var(--bg);
+  color: var(--text-primary);
+}
+
+.cancelled-tray-toggle:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
+
+.cancelled-tray-toggle svg {
+  width: 14px;
+  height: 14px;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 2;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+  transform: rotate(0deg);
+  transition: transform 0.15s ease;
+}
+
+.cancelled-tray-toggle[aria-expanded="true"] svg {
+  transform: rotate(90deg);
+}
+
+:root[dir="rtl"] .cancelled-tray-toggle svg {
+  transform: rotate(180deg);
+}
+
+:root[dir="rtl"] .cancelled-tray-toggle[aria-expanded="true"] svg {
+  transform: rotate(90deg);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .cancelled-tray-toggle svg {
+    transition: none;
+  }
+}
+
+.cancelled-tray-items {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+}
+
+@media (max-width: 768px) {
+  .cancelled-tray-toggle {
+    min-height: 44px;
+  }
 }
 
 /* Spec §16: empty-state add-task drop zone. Replaces the previous
