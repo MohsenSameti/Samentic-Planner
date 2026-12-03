@@ -198,6 +198,41 @@ describe('DayView', () => {
       expect(titles).not.toContain('Task t3')
     })
 
+    it('keeps cancelled tasks out of the primary list and provides a collapsed tray', async () => {
+      const tasks = [
+        taskFor('p1', '2024-01-15', 'active'),
+        taskFor('p1', '2024-01-15', 'cancelled', 'cancelled'),
+      ]
+      const wrapper = mount(DayView, { props: { ...baseProps, tasks } })
+
+      expect(wrapper.findAll('.task-title').map(title => title.text())).toEqual(['Task active'])
+      const toggle = wrapper.get('.cancelled-tray-toggle')
+      expect(toggle.text()).toContain('1')
+      expect(toggle.attributes('aria-expanded')).toBe('false')
+
+      await toggle.trigger('click')
+      expect(wrapper.findAll('.task-title').map(title => title.text())).toEqual(['Task active', 'Task cancelled'])
+    })
+
+    it('resets tray expansion when navigating to another day', async () => {
+      const tasks = [
+        taskFor('p1', baseProps.date, 'cancelled-today', 'cancelled'),
+        taskFor('p1', '2024-01-16', 'cancelled-next-day', 'cancelled'),
+      ]
+      const wrapper = mount(DayView, { props: { ...baseProps, tasks } })
+      await wrapper.get('.cancelled-tray-toggle').trigger('click')
+      expect(wrapper.get('.cancelled-tray-toggle').attributes('aria-expanded')).toBe('true')
+
+      await wrapper.setProps({ date: '2024-01-16' })
+      expect(wrapper.get('.cancelled-tray-toggle').attributes('aria-expanded')).toBe('false')
+      expect(wrapper.find('.cancelled-tray-items').exists()).toBe(false)
+    })
+
+    it('does not show the cancelled tray when no cancelled tasks exist', () => {
+      const wrapper = mount(DayView, { props: baseProps })
+      expect(wrapper.find('.cancelled-tray-toggle').exists()).toBe(false)
+    })
+
     it('shows the empty state when the focused day has no tasks', () => {
       const wrapper = mount(DayView, { props: baseProps })
       expect(wrapper.find('.day-view-empty').exists()).toBe(true)
@@ -259,10 +294,9 @@ describe('DayView', () => {
       expect(wrapper.findAll('.task-title')).toHaveLength(0)
     })
 
-    it('orders tasks as active, completed, skipped, cancelled', () => {
-      // Mirrors WeekView's `statusBucket` so both views show the
-      // same day in the same order. Skipped sits between completed
-      // and cancelled — visible but de-emphasized at the bottom.
+    it('orders primary cards as active, completed, skipped and keeps cancelled tasks in the tray', () => {
+      // The primary task list keeps its canonical active, completed,
+      // skipped order; cancelled tasks are disclosed separately below it.
       const tasks = [
         taskFor('p1', '2024-01-15', 't-cancelled-1', 'cancelled'),
         taskFor('p1', '2024-01-15', 't-skipped-1', 'skipped'),
@@ -282,9 +316,8 @@ describe('DayView', () => {
         'Task t-completed-2',
         'Task t-skipped-1',
         'Task t-skipped-2',
-        'Task t-cancelled-1',
-        'Task t-cancelled-2',
       ])
+      expect(wrapper.get('.cancelled-tray-toggle').text()).toContain('2')
     })
   })
 
@@ -485,6 +518,7 @@ describe('DayView', () => {
     it('forwards restore-task from a TaskCard', async () => {
       const task = taskFor('p1', '2024-01-15', 't1', 'cancelled')
       const wrapper = mount(DayView, { props: { ...baseProps, tasks: [task] } })
+      await wrapper.get('.cancelled-tray-toggle').trigger('click')
       const card = wrapper.findComponent({ name: 'TaskCard' })
       await card.vm.$emit('restore', task)
       expect(wrapper.emitted('restore-task')).toBeTruthy()
@@ -494,6 +528,7 @@ describe('DayView', () => {
     it('forwards delete-task from a TaskCard', async () => {
       const task = taskFor('p1', '2024-01-15', 't1', 'cancelled')
       const wrapper = mount(DayView, { props: { ...baseProps, tasks: [task] } })
+      await wrapper.get('.cancelled-tray-toggle').trigger('click')
       const card = wrapper.findComponent({ name: 'TaskCard' })
       await card.vm.$emit('delete', task)
       expect(wrapper.emitted('delete-task')).toBeTruthy()
