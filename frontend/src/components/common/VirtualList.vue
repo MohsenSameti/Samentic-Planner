@@ -32,6 +32,7 @@ import {
   watch,
   type CSSProperties,
 } from 'vue'
+import { createListGeometry, geometryFromRows, type ListGeometry, type ListGeometryHandle } from '../../utils/listGeometry'
 
 interface Item {
   id: string
@@ -46,6 +47,8 @@ const props = withDefaults(
      * starting estimate so the first paint doesn't jump.
      */
     itemHeight: number
+    /** Keep the native drag source mounted even when it leaves the viewport. */
+    pinnedItemId?: string | null
     overscan?: number
     /** Skip virtualization below this count. */
     threshold?: number
@@ -92,8 +95,10 @@ const measuredHeights = reactive<Map<string, number>>(new Map())
  *  leak observers. */
 const rowObservers = new Map<string, ResizeObserver>()
 
+const rowElements = new Map<string, HTMLElement>()
+
 function observeRow(id: string, el: HTMLElement): void {
-  if (rowObservers.has(id)) return
+  if (!shouldVirtualize.value || rowObservers.has(id)) return
   const ro = new ResizeObserver(entries => {
     for (const entry of entries) {
       const h = entry.contentRect.height
@@ -141,36 +146,34 @@ watch(
 onUpdated(updateViewport)
 
 onBeforeUnmount(() => {
+  rowElements.clear()
   for (const ro of rowObservers.values()) ro.disconnect()
   rowObservers.clear()
 })
 
 const itemCount = computed<number>(() => props.items.length)
 
-/**
- * Cumulative offset for each item: the y-position where the item
- * starts. `offsets[i]` is the sum of all `heightFor(j)` for `j < i`.
- * Used both as the slot's `translateY` and to compute `totalHeight`.
- */
-const itemOffsets = computed<number[]>(() => {
-  const offsets: number[] = new Array(itemCount.value)
-  let acc = 0
-  for (let i = 0; i < itemCount.value; i++) {
-    offsets[i] = acc
-    const item = props.items[i]
-    if (item) acc += heightFor(item)
-  }
-  return offsets
-})
+const geometry = computed(() => createListGeometry(props.items, props.itemHeight, measuredHeights))
+const itemOffsets = computed(() => geometry.value.rows.map(row => row.offset))
+const totalHeight = computed(() => geometry.value.totalHeight)
 
-const totalHeight = computed<number>(() => {
-  const last = itemCount.value - 1
-  if (last < 0) return 0
-  const lastItem = props.items[last]
-  if (!lastItem) return 0
-  const offsets = itemOffsets.value
-  return (offsets[last] ?? 0) + heightFor(lastItem)
-})
+/** Plain lists read layout only on demand and keep their observer-free fast path. */
+function getGeometry(): ListGeometry {
+  if (shouldVirtualize.value) return geometry.value
+  const origin = containerRef.value?.getBoundingClientRect().top ?? 0
+  return geometryFromRows(geometry.value.rows.map(row => {
+    const rect = rowElements.get(row.id)?.getBoundingClientRect()
+    return rect && rect.height > 0
+      ? { ...row, offset: rect.top - origin, height: rect.height, measured: true }
+      : row
+  }))
+}
+
+function getElement(): HTMLElement | null {
+  return containerRef.value
+}
+
+defineExpose<ListGeometryHandle>({ getGeometry, getElement })
 
 /** Find visible rows from measured offsets so short or tall cards leave no gaps. */
 const visibleRange = computed<{ start: number; end: number }>(() => {
@@ -191,20 +194,26 @@ const visibleRange = computed<{ start: number; end: number }>(() => {
   }
 })
 
-const virtualizedItems = computed<Item[]>(() =>
-  props.items.slice(visibleRange.value.start, visibleRange.value.end),
-)
+const renderedRows = computed(() => {
+  if (!shouldVirtualize.value) return props.items.map((item, index) => ({ item, index }))
+  const { start, end } = visibleRange.value
+  const indices = new Set(Array.from({ length: end - start }, (_, index) => start + index))
+  const pinnedIndex = props.items.findIndex(item => item.id === props.pinnedItemId)
+  if (pinnedIndex >= 0) indices.add(pinnedIndex)
+  return [...indices].sort((a, b) => a - b).flatMap(index => {
+    const item = props.items[index]
+    return item ? [{ item, index }] : []
+  })
+})
 
-function itemOffsetStyle(index: number): CSSProperties {
-  const realIndex = visibleRange.value.start + index
-  const offsets = itemOffsets.value
-  const top = offsets[realIndex] ?? 0
+function itemOffsetStyle(index: number): CSSProperties | undefined {
+  if (!shouldVirtualize.value) return undefined
   return {
     position: 'absolute',
     top: 0,
     insetInlineStart: 0,
     width: '100%',
-    transform: `translateY(${top}px)`,
+    transform: `translateY(${itemOffsets.value[index] ?? 0}px)`,
   }
 }
 
@@ -214,10 +223,10 @@ function itemOffsetStyle(index: number): CSSProperties {
  * disconnected so the active set never grows unbounded.
  */
 watch(
-  virtualizedItems,
+  renderedRows,
   (next, prev) => {
-    const nextIds = new Set(next.map(i => i.id))
-    const prevIds = new Set(prev?.map(i => i.id) ?? [])
+    const nextIds = new Set(next.map(row => row.item.id))
+    const prevIds = new Set(prev?.map(row => row.item.id) ?? [])
     for (const id of prevIds) {
       if (!nextIds.has(id)) unobserveRow(id)
     }
@@ -233,57 +242,53 @@ watch(
  */
 function setRowRef(id: string, el: Element | null): void {
   if (el instanceof HTMLElement) {
+    rowElements.set(id, el)
     observeRow(id, el)
   } else {
+    rowElements.delete(id)
     unobserveRow(id)
   }
 }
 
-const containerStyle = computed<CSSProperties>(() => ({
+watch(shouldVirtualize, virtualized => {
+  if (virtualized) {
+    for (const [id, el] of rowElements) observeRow(id, el)
+  } else {
+    for (const id of rowObservers.keys()) unobserveRow(id)
+  }
+})
+
+const containerStyle = computed<CSSProperties | undefined>(() => shouldVirtualize.value ? ({
   position: 'relative',
   overflowY: props.scrollElement ? 'visible' : 'auto',
   height: props.scrollElement ? 'auto' : '100%',
   flexShrink: props.scrollElement ? 0 : undefined,
-}))
+}) : undefined)
 
-const wrapperStyle = computed<CSSProperties>(() => ({
+const wrapperStyle = computed<CSSProperties | undefined>(() => shouldVirtualize.value ? ({
   position: 'relative',
   height: `${totalHeight.value}px`,
-}))
+}) : undefined)
 
-/* ------------------------------------------------------------------ */
-/* Plain path                                                           */
-/* ------------------------------------------------------------------ */
-
-const plainItems = computed<Item[]>(() => [...props.items])
 </script>
 
 <template>
   <div
-    v-if="shouldVirtualize"
     ref="containerRef"
-    class="virtual-list-container"
+    :class="shouldVirtualize ? 'virtual-list-container' : 'virtual-list-plain'"
     :style="containerStyle"
   >
     <div class="virtual-list-wrapper" :style="wrapperStyle">
       <div
-        v-for="(row, index) in virtualizedItems"
-        :key="row.id"
-        :ref="(el) => setRowRef(row.id, el as Element | null)"
+        v-for="row in renderedRows"
+        :key="row.item.id"
+        :ref="(el) => setRowRef(row.item.id, el as Element | null)"
         class="virtual-list-item"
-        :style="itemOffsetStyle(index)"
+        :class="{ 'virtual-list-item--plain': !shouldVirtualize }"
+        :style="itemOffsetStyle(row.index)"
       >
-        <slot :item="row" :index="visibleRange.start + index" />
+        <slot :item="row.item" :index="row.index" />
       </div>
-    </div>
-  </div>
-  <div v-else class="virtual-list-plain">
-    <div
-      v-for="(row, index) in plainItems"
-      :key="row.id"
-      class="virtual-list-item virtual-list-item--plain"
-    >
-      <slot :item="row" :index="index" />
     </div>
   </div>
 </template>
@@ -298,7 +303,8 @@ const plainItems = computed<Item[]>(() => [...props.items])
   width: 100%;
 }
 
-.virtual-list-plain {
+.virtual-list-plain,
+.virtual-list-plain > .virtual-list-wrapper {
   display: flex;
   flex-direction: column;
   gap: inherit;

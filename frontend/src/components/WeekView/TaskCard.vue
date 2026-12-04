@@ -1,8 +1,9 @@
 <script setup lang="ts">
-import { ref, computed, watch, onUnmounted, nextTick } from 'vue'
+import { ref, computed, inject, watch, onUnmounted, nextTick } from 'vue'
 import type { Task, Project } from '../../types'
 import { useDayActions } from '../../composables/useDayActions'
 import { useI18n } from '../../composables/useI18n'
+import { TASK_DRAG_SESSION_KEY } from '../../composables/useTaskDragSession'
 
 const props = defineProps<{
   task: Task
@@ -10,6 +11,8 @@ const props = defineProps<{
   project: Project | null
   /** Render the card as a member of the cancelled tray with direct actions. */
   cancelledTray?: boolean
+  /** Complete visible active list, including rows outside the virtual window. */
+  visibleActiveTasks?: readonly Task[]
   /**
    * True while the task's `updateTask` save is in flight (spec §14).
    * Drives a subtle visual state so the user knows the drag wasn't
@@ -25,6 +28,7 @@ const props = defineProps<{
  * no-ops.
  */
 const actions = useDayActions()
+const dragSession = inject(TASK_DRAG_SESSION_KEY, null)
 const { t } = useI18n()
 
 /* ------------------------------------------------------------------ */
@@ -32,6 +36,10 @@ const { t } = useI18n()
 /* ------------------------------------------------------------------ */
 
 const menuOpen = ref<boolean>(false)
+const activeIndex = computed(() => props.visibleActiveTasks?.findIndex(task => task.id === props.task.id) ?? -1)
+const canMoveUp = computed(() => props.task.status === 'active' && activeIndex.value > 0)
+const canMoveDown = computed(() => props.task.status === 'active' && activeIndex.value >= 0
+  && activeIndex.value < (props.visibleActiveTasks?.length ?? 0) - 1)
 
 const statusClass = computed(() => ({
   completed: props.task.status === 'completed',
@@ -91,17 +99,16 @@ const canCancel = computed<boolean>(
 /* ------------------------------------------------------------------ */
 
 /**
- * Cancelled tasks shouldn't be re-positionable by drag — their position
- * is preserved as a visual record. `preventDefault()` cancels the drag.
+ * Only active tasks can initiate a drag, including synthetic dragstart events.
  */
 function handleDragStart(e: DragEvent): void {
-  if (props.task.status === 'cancelled') {
+  if (props.task.status !== 'active') {
     e.preventDefault()
     return
   }
-  // The payload is just the task ID. The drop handler in `DayColumn`
-  // resolves it back to a Task object from its `tasks` prop.
+  dragSession?.start(props.task)
   e.dataTransfer?.setData('text/plain', props.task.id)
+  if (e.dataTransfer) e.dataTransfer.effectAllowed = 'move'
 }
 
 /* ------------------------------------------------------------------ */
@@ -123,8 +130,9 @@ const menuPosition = ref<{ top: number; inlineStart: number }>({ top: 0, inlineS
 function computeMenuPosition(): void {
   if (!menuAnchor.value) return
   const rect = menuAnchor.value.getBoundingClientRect()
-  const menuWidth = 160
-  const menuHeight = 200
+  const menuRect = menuRef.value?.getBoundingClientRect()
+  const menuWidth = menuRect?.width || 160
+  const menuHeight = menuRect?.height || 200
 
   let left = rect.right - menuWidth
   let top = rect.bottom + 4
@@ -137,7 +145,7 @@ function computeMenuPosition(): void {
   if (top + menuHeight > window.innerHeight - 8) {
     top = Math.max(8, rect.top - menuHeight - 4)
   }
-  if (top < 8) top = 8
+  top = Math.max(8, Math.min(top, window.innerHeight - menuHeight - 8))
 
   const inlineStart = document.documentElement.dir === 'rtl'
     ? window.innerWidth - (left + menuWidth)
@@ -154,6 +162,7 @@ function openMenu(): void {
   computeMenuPosition()
   menuOpen.value = true
   nextTick(() => {
+    computeMenuPosition()
     const items = getMenuItems()
     if (items.length > 0) {
       items[0].focus()
@@ -163,6 +172,12 @@ function openMenu(): void {
 
 function closeMenu(): void {
   menuOpen.value = false
+}
+
+function handleScroll(event: Event): void {
+  // A short viewport makes the menu itself scrollable; keep its actions reachable.
+  if (event.target instanceof Node && menuRef.value?.contains(event.target)) return
+  closeMenu()
 }
 
 function toggleMenu(): void {
@@ -220,18 +235,25 @@ function handleDocumentKeydown(e: KeyboardEvent): void {
   }
 }
 
+// Keyed DOM moves can drop browser focus, including a failed save's rollback.
+watch(() => props.task.sortOrder, () => {
+  if (document.activeElement === menuAnchor.value) {
+    void nextTick(() => menuAnchor.value?.focus())
+  }
+})
+
 watch(menuOpen, open => {
   if (open) {
     document.addEventListener('click', handleDocumentClick)
     document.addEventListener('keydown', handleDocumentKeydown, true)
-    window.addEventListener('scroll', closeMenu, true)
+    window.addEventListener('scroll', handleScroll, true)
     window.addEventListener('resize', closeMenu)
     // Recompute in case the viewport changed between toggles.
     computeMenuPosition()
   } else {
     document.removeEventListener('click', handleDocumentClick)
     document.removeEventListener('keydown', handleDocumentKeydown, true)
-    window.removeEventListener('scroll', closeMenu, true)
+    window.removeEventListener('scroll', handleScroll, true)
     window.removeEventListener('resize', closeMenu)
   }
 })
@@ -239,13 +261,21 @@ watch(menuOpen, open => {
 onUnmounted(() => {
   document.removeEventListener('click', handleDocumentClick)
   document.removeEventListener('keydown', handleDocumentKeydown, true)
-  window.removeEventListener('scroll', closeMenu, true)
+  window.removeEventListener('scroll', handleScroll, true)
   window.removeEventListener('resize', closeMenu)
 })
 
 /* ------------------------------------------------------------------ */
 /* Menu actions                                                          */
 /* ------------------------------------------------------------------ */
+
+function handlePriority(direction: 'up' | 'down'): void {
+  if (direction === 'up' ? !canMoveUp.value : !canMoveDown.value) return
+  closeMenu()
+  void actions?.moveTaskPriority(props.task, direction, props.visibleActiveTasks ?? [])
+  // Wait for the keyed list to move the card before restoring keyboard focus.
+  void nextTick(() => menuAnchor.value?.focus())
+}
 
 function handleEdit(): void {
   if (props.task.status === 'cancelled' && !props.cancelledTray) return
@@ -297,7 +327,7 @@ function handleToggleStatus(): void {
   <div
     class="task-card"
     :class="{ ...statusClass, 'cancelled-tray-card': cancelledTray }"
-    :draggable="task.status !== 'cancelled'"
+    :draggable="task.status === 'active'"
     :aria-busy="pending ? 'true' : undefined"
     @dragstart="handleDragStart"
   >
@@ -398,7 +428,7 @@ function handleToggleStatus(): void {
           ref="menuAnchor"
           class="task-menu-btn"
           type="button"
-          :aria-label="t('Task actions')"
+          :aria-label="`${t('Task actions')}: ${task.title}`"
           aria-haspopup="menu"
           :aria-expanded="menuOpen"
           @click.stop="toggleMenu"
@@ -427,6 +457,32 @@ function handleToggleStatus(): void {
             @click.stop
           >
             <template v-if="task.status !== 'cancelled'">
+              <button
+                v-if="canMoveUp"
+                type="button"
+                class="task-menu-item"
+                role="menuitem"
+                :aria-label="`${t('Move up')}: ${task.title}`"
+                @click="handlePriority('up')"
+              >
+                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                  <path d="M12 19V5M5 12l7-7 7 7" />
+                </svg>
+                {{ t('Move up') }}
+              </button>
+              <button
+                v-if="canMoveDown"
+                type="button"
+                class="task-menu-item"
+                role="menuitem"
+                :aria-label="`${t('Move down')}: ${task.title}`"
+                @click="handlePriority('down')"
+              >
+                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                  <path d="M12 5v14M5 12l7 7 7-7" />
+                </svg>
+                {{ t('Move down') }}
+              </button>
               <button
                 type="button"
                 class="task-menu-item"
@@ -526,7 +582,11 @@ function handleToggleStatus(): void {
   cursor: grab;
 }
 
-.task-card:active {
+.task-card[draggable="false"] {
+  cursor: default;
+}
+
+.task-card[draggable="true"]:active {
   cursor: grabbing;
 }
 
@@ -745,7 +805,11 @@ function handleToggleStatus(): void {
   border-radius: 8px;
   box-shadow: var(--shadow-sm);
   padding: var(--space-2);
-  min-width: 150px;
+  width: max-content;
+  min-width: min(160px, calc(100vw - 16px));
+  max-width: calc(100vw - 16px);
+  max-height: calc(100dvh - 16px);
+  overflow-y: auto;
   z-index: 1000;
   display: none;
 }
@@ -884,6 +948,10 @@ function handleToggleStatus(): void {
     height: 44px;
   }
 
+  .task-menu-item {
+    min-height: 44px;
+  }
+
   .cancelled-task-action {
     width: 44px;
     height: 44px;
@@ -907,6 +975,18 @@ function handleToggleStatus(): void {
     width: 44px;
     height: 44px;
     min-width: 44px;
+    min-height: 44px;
+  }
+}
+/* Tablet touch screens also need a visible, reachable menu trigger. */
+@media (min-width: 769px) and (pointer: coarse) {
+  .task-menu-btn {
+    opacity: 1;
+    width: 44px;
+    height: 44px;
+  }
+
+  .task-menu-item {
     min-height: 44px;
   }
 }

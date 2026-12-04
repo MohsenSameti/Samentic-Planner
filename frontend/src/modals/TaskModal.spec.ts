@@ -64,7 +64,7 @@ describe('TaskModal', () => {
     const notes = '  Existing\n\ncontext  '
     const wrapper = mount(TaskModal, { props: { ...baseProps, task: {
       id: 't1', title: 'Existing', description: 'Intent', projectId: '', date: baseProps.date,
-      status: 'completed', notes, createdAt: now, updatedAt: now,
+      status: 'completed', notes, sortOrder: 0, createdAt: now, updatedAt: now,
     } } })
     expect((wrapper.get('#task-notes').element as HTMLTextAreaElement).value).toBe(notes)
     await wrapper.get('form').trigger('submit')
@@ -106,6 +106,7 @@ describe('TaskModal', () => {
           date: '2024-05-18',
           status: 'active',
           notes: '',
+          sortOrder: 0,
           createdAt: now,
           updatedAt: now,
         },
@@ -210,6 +211,7 @@ describe('TaskModal', () => {
       date: '2024-04-15',
       status: 'active',
       notes: 'Some notes',
+      sortOrder: 0,
       createdAt: now,
       updatedAt: now,
     }
@@ -250,6 +252,7 @@ describe('TaskModal', () => {
       date: '2024-03-20',
       status: 'active',
       notes: 'Some notes',
+      sortOrder: 0,
       createdAt: now,
       updatedAt: now,
     }
@@ -334,6 +337,7 @@ describe('TaskModal', () => {
         date: '2024-03-20',
         status: 'active',
         notes: '',
+        sortOrder: 0,
         createdAt: now,
         updatedAt: now,
       }
@@ -357,6 +361,7 @@ describe('TaskModal', () => {
         date: '2024-03-20',
         status: 'active',
         notes: '',
+        sortOrder: 0,
         createdAt: now,
         updatedAt: now,
       }
@@ -431,6 +436,7 @@ describe('TaskModal', () => {
             date: '2024-03-20',
             status: 'active',
             notes: '',
+            sortOrder: 0,
             createdAt: now,
             updatedAt: now,
           },

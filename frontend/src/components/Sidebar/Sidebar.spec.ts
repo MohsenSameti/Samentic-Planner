@@ -30,6 +30,7 @@ const testTasks: Task[] = [
     date: '2024-01-01',
     status: 'active',
     notes: '',
+    sortOrder: 0,
     createdAt: now,
     updatedAt: now,
   },

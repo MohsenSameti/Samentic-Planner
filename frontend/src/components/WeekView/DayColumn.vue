@@ -7,10 +7,12 @@ import TaskCard from './TaskCard.vue'
 import VirtualList from '../common/VirtualList.vue'
 import DayNotes from '../Notes/DayNotes.vue'
 import InlineQuickAdd from '../common/InlineQuickAdd.vue'
+import { useTaskDropTarget } from '../../composables/useTaskDropTarget'
+import type { ListGeometryHandle } from '../../utils/listGeometry'
 
 /**
  * Above this many tasks in a single day column we route the list
- * through `VirtualList`; below it we render the cards directly. The
+ * through virtualized rows; below it VirtualList renders plain rows. The
  * threshold guards against mounting a `ResizeObserver` per day
  * column for typical planner usage (5–20 items per day), which would
  * otherwise cost more than it saves.
@@ -152,9 +154,8 @@ function handlePropertyChange(propertyId: string, e: Event): void {
 /* ------------------------------------------------------------------ */
 
 /**
- * Handles a task being dropped on this column. The data payload is the
- * task id — the parent resolves it back to a `Task` so this component
- * doesn't need to know about the whole `tasks` collection.
+ * Refresh the final slot before the parent consumes the shared drag session.
+ * The parent validates the payload and owns persistence against all projects.
  */
 function handleDrop(e: DragEvent): void {
   e.preventDefault()
@@ -162,6 +163,7 @@ function handleDrop(e: DragEvent): void {
   // of whether the parent save succeeds or fails (the latter is
   // surfaced via ErrorDisplay, not via the hover ring).
   dragDepth.value = 0
+  over(e)
   actions?.dropTask(e, props.date)
 }
 
@@ -183,8 +185,9 @@ function onDragEnter(): void {
   dragDepth.value++
 }
 
-function onDragLeave(): void {
+function onDragLeave(event: DragEvent): void {
   dragDepth.value = Math.max(0, dragDepth.value - 1)
+  leave(event)
 }
 
 /* ------------------------------------------------------------------ */
@@ -242,8 +245,17 @@ function onOpenDay(): void {
 const taskListRef = ref<HTMLElement | null>(null)
 const taskCount = computed(() => primaryTasks.value.length)
 const primaryTasks = computed<Task[]>(() => props.tasks.filter(task => task.status !== 'cancelled'))
+const visibleActiveTasks = computed<Task[]>(() => props.tasks.filter(task => task.status === 'active'))
 const cancelledTasks = computed<Task[]>(() => props.tasks.filter(task => task.status === 'cancelled'))
 const cancelledTrayOpen = ref<boolean>(false)
+const priorityListRef = ref<ListGeometryHandle | null>(null)
+const { destination, pinnedItemId, over, leave } = useTaskDropTarget(
+  () => props.date, visibleActiveTasks, priorityListRef, () => taskListRef.value,
+)
+
+watch(destination, value => {
+  if (!value) dragDepth.value = 0
+}, { flush: 'sync' })
 
 watch(() => cancelledTasks.value.length, count => {
   if (count === 0) cancelledTrayOpen.value = false
@@ -329,7 +341,7 @@ const mobileMetaAriaLabel = computed<string>(() => {
     :class="{ today: isToday, past: isPast, 'drag-hover': dragDepth > 0 }"
     @dragenter="onDragEnter"
     @dragleave="onDragLeave"
-    @dragover.prevent
+    @dragover.prevent="over"
     @drop="handleDrop"
   >
     <div class="day-header" @click="onOpenDay">
@@ -407,32 +419,32 @@ const mobileMetaAriaLabel = computed<string>(() => {
         @cancel="onQuickAddCancel"
         @update:last-all-project-id="onQuickAddProjectChange"
       />
-      <VirtualList
-        v-if="taskCount > VIRTUAL_LIST_THRESHOLD"
-        :items="primaryTasks"
-        :item-height="TASK_CARD_HEIGHT_PX"
-        :threshold="VIRTUAL_LIST_THRESHOLD"
-        :overscan="6"
-        :scroll-element="taskListRef"
-        v-slot="{ item }"
-      >
-        <TaskCard
-          :key="(item as Task).id"
-          :task="item as Task"
-          :project="projects.get((item as Task).projectId) ?? null"
-          :pending="pendingTaskIds.has((item as Task).id)"
+      <div class="task-priority-list">
+        <VirtualList
+          ref="priorityListRef"
+          :items="primaryTasks"
+          :item-height="TASK_CARD_HEIGHT_PX"
+          :threshold="VIRTUAL_LIST_THRESHOLD"
+          :overscan="6"
+          :scroll-element="taskListRef"
+          :pinned-item-id="pinnedItemId"
+          v-slot="{ item }"
+        >
+          <TaskCard
+            :key="(item as Task).id"
+            :task="item as Task"
+            :visible-active-tasks="visibleActiveTasks"
+            :project="projects.get((item as Task).projectId) ?? null"
+            :pending="pendingTaskIds.has((item as Task).id)"
+          />
+        </VirtualList>
+        <div
+          v-if="destination"
+          class="task-drop-indicator"
+          :style="{ transform: `translateY(${destination.offset}px)` }"
+          aria-hidden="true"
         />
-      </VirtualList>
-
-      <template v-else>
-        <TaskCard
-          v-for="task in primaryTasks"
-          :key="task.id"
-          :task="task"
-          :project="projects.get(task.projectId) ?? null"
-          :pending="pendingTaskIds.has(task.id)"
-        />
-      </template>
+      </div>
 
       <!-- Spec §16: replace the 150px decoration with a quiet dashed
            "Add task" drop zone. The button is also a valid drop
@@ -743,6 +755,21 @@ const mobileMetaAriaLabel = computed<string>(() => {
   flex-direction: column;
   gap: var(--space-2);
   min-height: 0;
+}
+
+.task-priority-list {
+  position: relative;
+  gap: inherit;
+}
+
+.task-drop-indicator {
+  position: absolute;
+  inset-inline: 0;
+  top: 0;
+  height: 2px;
+  background: var(--accent);
+  pointer-events: none;
+  z-index: 2;
 }
 
 /* Rows and the archive shelf keep their content height in the shared scroller. */

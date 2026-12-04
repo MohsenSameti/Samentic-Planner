@@ -1,9 +1,10 @@
 <script setup lang="ts">
-import { ref, computed, defineAsyncComponent, onMounted, onUnmounted, reactive, watch } from 'vue'
+import { ref, computed, provide, defineAsyncComponent, onMounted, onUnmounted, watch } from 'vue'
 import { provideDayActions } from './composables/useDayActions'
 import { api, setSuccessMessage } from './api'
 import { useAuth } from './composables/useAuth'
 import { useTasks } from './composables/useTasks'
+import { TASK_DRAG_SESSION_KEY, useTaskDragSession } from './composables/useTaskDragSession'
 import { useProjects } from './composables/useProjects'
 import { useProperties } from './composables/useProperties'
 import { useNotes } from './composables/useNotes'
@@ -112,6 +113,7 @@ const { todayISO } = useTodayISO()
 const { projects, addProject, updateProject, deleteProject } = useProjects()
 const {
   tasks,
+  pendingTaskIds,
   addTask,
   updateTask,
   toggleTaskStatus,
@@ -121,6 +123,8 @@ const {
   unskipTask,
   deleteTask,
   moveTask,
+  moveTaskPriority,
+  reorderTask,
 } = useTasks()
 const {
   properties,
@@ -638,8 +642,13 @@ function handleMoveTask(task: Task): void {
 }
 
 async function executeMove(task: Task, date: string): Promise<void> {
-  await moveTask(task, date)
-  moveModalOpen.value = false
+  try {
+    await moveTask(task, date)
+    moveModalOpen.value = false
+  } catch {
+    // The task mutation sets the localized API error. Keep the Move dialog open
+    // for retry without letting the rejected event reach the view boundary.
+  }
 }
 
 function openReasonModal(task: Task, status: 'skipped' | 'cancelled'): void {
@@ -668,15 +677,6 @@ async function saveTaskReason(reason: string): Promise<void> {
 /* ------------------------------------------------------------------ */
 
 /**
- * Task IDs whose `updateTask` call is currently in flight (spec §14).
- * Passed down to `WeekView` so each `DayColumn` can render its
- * `TaskCard` in a pending state — the save is slow / dropped / failed
- * until the ID leaves the set. The optimistic local value is already
- * reconciled by `useTasks.updateTask`, so this is purely presentation.
- */
-const pendingTaskIds = reactive(new Set<string>())
-
-/**
  * Spec §22: single typed seam for every day- and task-level action
  * consumed by `DayView` / `WeekView` / `DayColumn` / `DayNotes` /
  * `TaskCard`. The methods are thin wrappers around the existing
@@ -686,6 +686,33 @@ const pendingTaskIds = reactive(new Set<string>())
  */
 function setQuickAddProject(projectId: string): void {
   quickAddLastProjectId.value = projectId
+}
+
+const dragSession = useTaskDragSession(() => [
+  viewMode.value, currentDay.value, currentWeekStart.value, selectedProject.value, calendar.value, language.value,
+])
+provide(TASK_DRAG_SESSION_KEY, dragSession)
+const priorityAnnouncement = ref('')
+const livePriorityAnnouncement = computed(() => {
+  const destination = dragSession.destination.value
+  const source = dragSession.source.value
+  if (!destination || !source) return priorityAnnouncement.value
+  const remainingIds = destination.visibleTaskIds.filter(id => id !== source.taskId)
+  const next = tasks.value.find(task => task.id === remainingIds[destination.insertionIndex])
+  const title = tasks.value.find(task => task.id === source.taskId)?.title ?? ''
+  return next
+    ? `${title}: ${t('Drop before')}: ${next.title} (${destination.date})`
+    : `${title}: ${t('Drop at end of active tasks')} (${destination.date})`
+})
+
+async function handleTaskPriority(task: Task, direction: 'up' | 'down', visibleTasks: readonly Task[]): Promise<void> {
+  priorityAnnouncement.value = `${t('Saving…')}: ${task.title}`
+  try {
+    await moveTaskPriority(task, direction, visibleTasks)
+    priorityAnnouncement.value = `${t(direction === 'up' ? 'Moved up' : 'Moved down')}: ${task.title}`
+  } catch {
+    priorityAnnouncement.value = `${t('Could not change priority. Try again.')}: ${task.title}`
+  }
 }
 
 provideDayActions({
@@ -698,6 +725,7 @@ provideDayActions({
   dropTask: onDropTask,
   editTask: handleEditTask,
   moveTask: handleMoveTask,
+  moveTaskPriority: handleTaskPriority,
   toggleTaskStatus: toggleTaskStatus,
   cancelTask: requestCancelTask,
   restoreTask: restoreTask,
@@ -708,15 +736,20 @@ provideDayActions({
 
 async function onDropTask(event: DragEvent, date: string): Promise<void> {
   event.preventDefault()
-  const taskId = event.dataTransfer?.getData('text/plain')
-  if (!taskId) return
-  const task = tasks.value.find(t => t.id === taskId)
-  if (!task) return
-  pendingTaskIds.add(taskId)
+  // Consume synchronously before the native drop bubbles to window cleanup.
+  const request = dragSession.takeDrop()
+  if (!request || request.destination.date !== date
+    || event.dataTransfer?.getData('text/plain') !== request.source.taskId) return
+  const task = tasks.value.find(item => item.id === request.source.taskId)
+  if (!task || task.status !== 'active' || task.date !== request.source.date) return
+  const visibleIds = new Set(request.destination.visibleTaskIds)
+  const visibleTasks = tasks.value.filter(item => item.status === 'active' && item.date === date && visibleIds.has(item.id))
+  priorityAnnouncement.value = `${t('Saving…')}: ${task.title}`
   try {
-    await updateTask(task.id, { date })
-  } finally {
-    pendingTaskIds.delete(taskId)
+    await reorderTask(task, visibleTasks, request.destination.insertionIndex, date)
+    priorityAnnouncement.value = `${t('Priority saved')}: ${task.title}`
+  } catch {
+    priorityAnnouncement.value = `${t('Could not change priority. Try again.')}: ${task.title}`
   }
 }
 
@@ -1153,6 +1186,7 @@ function handlePasswordChanged(): void {
             :quick-add-last-project-id="quickAddLastProjectId"
             :calendar="calendar"
             :summary="daySummary"
+            :pending-task-ids="pendingTaskIds"
             @back-to-week="closeDayView"
             @prev-day="navigateDay(-1)"
             @next-day="navigateDay(1)"
@@ -1245,11 +1279,22 @@ function handlePasswordChanged(): void {
       />
     </div>
   </ErrorBoundary>
+  <div class="priority-announcement" role="status" aria-live="polite" aria-atomic="true">{{ livePriorityAnnouncement }}</div>
   <ErrorDisplay />
   <SuccessDisplay />
 </template>
 
 <style scoped>
+.priority-announcement {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  padding: 0;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
+}
+
 .app {
   display: flex;
   flex-direction: column;

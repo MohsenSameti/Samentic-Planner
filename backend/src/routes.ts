@@ -103,6 +103,7 @@ export function createRouter(store: DbStore): ExpressRouter {
       const task = store.addTask({
         ...data,
         id: generateId(),
+        sortOrder: now,
         createdAt: now,
         updatedAt: now,
       });

@@ -144,6 +144,16 @@ describe('Task schemas', () => {
     it('accepts an empty update', () => {
       expect(() => UpdateTaskSchema.parse({})).not.toThrow()
     })
+
+    it('accepts finite fractional sortOrder updates', () => {
+      expect(UpdateTaskSchema.parse({ sortOrder: 1.25 }).sortOrder).toBe(1.25)
+    })
+
+    it.each([Number.NaN, Number.POSITIVE_INFINITY, Number.NEGATIVE_INFINITY])(
+      'rejects non-finite sortOrder value %s', (sortOrder) => {
+        expect(() => UpdateTaskSchema.parse({ sortOrder })).toThrow()
+      },
+    )
   })
 })
 

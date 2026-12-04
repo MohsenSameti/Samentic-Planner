@@ -36,6 +36,7 @@ function makeSpyBag(): DayActionsSpies {
     dropTask: vi.fn(),
     editTask: vi.fn(),
     moveTask: vi.fn(),
+    moveTaskPriority: vi.fn(),
     toggleTaskStatus: vi.fn(),
     cancelTask: vi.fn(),
     restoreTask: vi.fn(),

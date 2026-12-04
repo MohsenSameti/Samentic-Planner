@@ -248,7 +248,7 @@ export const api = {
 
   // Tasks
   getTasks: () => call<Task[]>('/tasks'),
-  createTask: (data: Omit<Task, 'createdAt' | 'updatedAt'>) =>
+  createTask: (data: Omit<Task, 'createdAt' | 'updatedAt' | 'sortOrder'>) =>
     call<Task>('/tasks', { method: 'POST', body: JSON.stringify(data) }),
   updateTask: (id: string, data: Partial<Task>) =>
     call<Task>(`/tasks/${id}`, { method: 'PUT', body: JSON.stringify(data) }),

@@ -50,6 +50,7 @@ const taskFor = (
   date,
   status,
   notes: '',
+  sortOrder: 0,
   createdAt: now,
   updatedAt: now,
 })

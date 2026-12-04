@@ -15,6 +15,13 @@
       "when": 1787192360725,
       "tag": "0001_glossy_steve_rogers",
       "breakpoints": true
+    },
+    {
+      "idx": 2,
+      "version": "6",
+      "when": 1796322247400,
+      "tag": "0002_amazing_captain_cross",
+      "breakpoints": true
     }
   ]
 }

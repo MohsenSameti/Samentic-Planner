@@ -52,6 +52,7 @@ export const tasks = sqliteTable('tasks', {
   date: text('date').notNull(),
   status: text('status', { enum: ['active', 'completed', 'skipped', 'cancelled'] }).notNull(),
   notes: text('notes').notNull(),
+  sortOrder: real('sort_order').notNull().default(0),
   createdAt: integer('created_at').notNull(),
   updatedAt: integer('updated_at').notNull(),
 });

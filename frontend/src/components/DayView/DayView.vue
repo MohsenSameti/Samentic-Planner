@@ -14,6 +14,9 @@ import { compareTasksByStatus } from '../../utils/taskSort'
 import DayNotes from '../Notes/DayNotes.vue'
 import DatePickerPopover from '../common/DatePickerPopover.vue'
 import InlineQuickAdd from '../common/InlineQuickAdd.vue'
+import VirtualList from '../common/VirtualList.vue'
+import { useTaskDropTarget } from '../../composables/useTaskDropTarget'
+import type { ListGeometryHandle } from '../../utils/listGeometry'
 
 /**
  * `Property` augmented with the day's value for the summary line.
@@ -63,6 +66,7 @@ const props = defineProps<{
   calendar: Calendar
   /** Pre-aggregated counts and per-property day's values. */
   summary: Summary
+  pendingTaskIds?: ReadonlySet<string>
 }>()
 
 /**
@@ -114,6 +118,8 @@ const emit = defineEmits<{
 const tasksForDay = computed<Task[]>(() => {
   return filteredTasksForDay.value.filter(task => task.status !== 'cancelled')
 })
+
+const visibleActiveTasks = computed<Task[]>(() => tasksForDay.value.filter(task => task.status === 'active'))
 
 const cancelledTasksForDay = computed<Task[]>(() => {
   return filteredTasksForDay.value.filter(task => task.status === 'cancelled')
@@ -224,13 +230,18 @@ function handlePropertyChange(propertyId: string, e: Event): void {
 /* ------------------------------------------------------------------ */
 
 /**
- * Handles a task being dropped on this view. The data payload is
- * the task id (set by `TaskCard#handleDragStart`); the parent
- * resolves it back to a `Task` from its `tasks` collection. We
- * forward the event + date up so App.vue owns the mutation.
+ * Use the plain list's measured rows with the owning view scrollbar.
+ * Refresh the destination before App.vue consumes and validates the session.
  */
+const priorityListRef = ref<ListGeometryHandle | null>(null)
+const { destination, pinnedItemId, over, leave } = useTaskDropTarget(
+  () => props.date, visibleActiveTasks, priorityListRef,
+  () => priorityListRef.value?.getElement()?.closest<HTMLElement>('.week-container') ?? null,
+)
+
 function handleDrop(e: DragEvent): void {
   e.preventDefault()
+  over(e)
   emit('drop-task', e, props.date)
 }
 
@@ -363,7 +374,8 @@ function onDeleteTask(task: Task): void {
     <div class="day-view-body">
       <div
         class="day-view-tasks"
-        @dragover.prevent
+        @dragover.prevent="over"
+        @dragleave="leave"
         @drop="handleDrop"
       >
         <div class="day-view-tasks-header">
@@ -403,18 +415,36 @@ function onDeleteTask(task: Task): void {
             @cancel="handleQuickAddCancel"
             @update:last-all-project-id="handleQuickAddProjectChange"
           />
-          <TaskCard
-            v-for="task in tasksForDay"
-            :key="task.id"
-            :task="task"
-            :project="projects.get(task.projectId) ?? null"
-            @edit="onEditTask(task)"
-            @move="onMoveTask(task)"
-            @toggle-status="onToggleTaskStatus(task)"
-            @cancel="onCancelTask(task)"
-            @restore="onRestoreTask(task)"
-            @delete="onDeleteTask(task)"
-          />
+          <div class="task-priority-list">
+            <VirtualList
+              ref="priorityListRef"
+              :items="tasksForDay"
+              :item-height="80"
+              :threshold="tasksForDay.length"
+              :pinned-item-id="pinnedItemId"
+              v-slot="{ item }"
+            >
+              <TaskCard
+                :key="item.id"
+                :task="item as Task"
+                :visible-active-tasks="visibleActiveTasks"
+                :pending="pendingTaskIds?.has(item.id)"
+                :project="projects.get((item as Task).projectId) ?? null"
+                @edit="onEditTask(item as Task)"
+                @move="onMoveTask(item as Task)"
+                @toggle-status="onToggleTaskStatus(item as Task)"
+                @cancel="onCancelTask(item as Task)"
+                @restore="onRestoreTask(item as Task)"
+                @delete="onDeleteTask(item as Task)"
+              />
+            </VirtualList>
+            <div
+              v-if="destination"
+              class="task-drop-indicator"
+              :style="{ transform: `translateY(${destination.offset}px)` }"
+              aria-hidden="true"
+            />
+          </div>
           <div v-if="tasksForDay.length === 0 && cancelledTasksForDay.length === 0 && !quickAddOpen" class="day-view-empty">
             <svg
               xmlns="http://www.w3.org/2000/svg"
@@ -450,6 +480,7 @@ function onDeleteTask(task: Task): void {
                 v-for="task in cancelledTasksForDay"
                 :key="task.id"
                 :task="task"
+                :pending="pendingTaskIds?.has(task.id)"
                 :project="projects.get(task.projectId) ?? null"
                 cancelled-tray
                 @edit="onEditTask(task)"
@@ -721,6 +752,21 @@ function onDeleteTask(task: Task): void {
   flex-direction: column;
   gap: var(--space-2);
   min-height: 96px;
+}
+
+.task-priority-list {
+  position: relative;
+  gap: inherit;
+}
+
+.task-drop-indicator {
+  position: absolute;
+  inset-inline: 0;
+  top: 0;
+  height: 2px;
+  background: var(--accent);
+  pointer-events: none;
+  z-index: 2;
 }
 
 /* The archive shelf remains in the task list flow; it never creates a nested scroller. */
