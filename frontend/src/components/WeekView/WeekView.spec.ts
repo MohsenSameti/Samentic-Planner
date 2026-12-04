@@ -44,6 +44,7 @@ const taskFor = (projectId: string, date: string, id: string): Task => ({
   date,
   status: 'active',
   notes: '',
+  sortOrder: 0,
   createdAt: now,
   updatedAt: now,
 })
@@ -645,6 +646,7 @@ describe('WeekView', () => {
       date: '2024-01-01',
       status,
       notes: '',
+      sortOrder: createdAt,
       createdAt,
       updatedAt: createdAt,
     })

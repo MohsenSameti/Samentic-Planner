@@ -142,6 +142,81 @@ describe('API: tasks', () => {
     notes: '',
   }
 
+  it('assigns server-owned order to active task creation and returns it in tasks and state', async () => {
+    const first = await request(app).post('/api/tasks').send(validTask)
+    const second = await request(app).post('/api/tasks').send({
+      ...validTask, projectId: 'another-project', title: 'Second',
+    })
+    expect(first.status).toBe(201)
+    expect(second.status).toBe(201)
+    expect(first.body.sortOrder).toEqual(expect.any(Number))
+    expect(second.body.sortOrder).toBeGreaterThan(first.body.sortOrder as number)
+
+    const tasks = await request(app).get('/api/tasks')
+    const state = await request(app).get('/api/state')
+    expect(tasks.body.find((task: { id: string }) => task.id === second.body.id).sortOrder)
+      .toBe(second.body.sortOrder)
+    expect(state.body.tasks.find((task: { id: string }) => task.id === first.body.id).sortOrder)
+      .toBe(first.body.sortOrder)
+  })
+
+  it('appends active date moves and reactivations across all target-day projects', async () => {
+    const targetOne = await request(app).post('/api/tasks').send({ ...validTask, title: 'Target one' })
+    const targetTwo = await request(app).post('/api/tasks').send({
+      ...validTask, projectId: 'other-project', title: 'Target two',
+    })
+    const source = await request(app).post('/api/tasks').send({
+      ...validTask, title: 'Moved', date: '2024-01-02',
+    })
+    const move = await request(app).put(`/api/tasks/${source.body.id}`).send({ date: validTask.date })
+    expect(move.status).toBe(200)
+    expect(move.body.sortOrder).toBeGreaterThan(targetTwo.body.sortOrder as number)
+
+    const completed = await request(app).put(`/api/tasks/${targetOne.body.id}`).send({ status: 'completed' })
+    expect(completed.status).toBe(200)
+    const reactivated = await request(app).put(`/api/tasks/${targetOne.body.id}`).send({ status: 'active' })
+    expect(reactivated.status).toBe(200)
+    expect(reactivated.body.sortOrder).toBeGreaterThan(move.body.sortOrder as number)
+
+    const skipped = await request(app).post('/api/tasks').send({
+      ...validTask, title: 'Skipped source', date: '2024-01-03', status: 'skipped',
+    })
+    const combined = await request(app).put(`/api/tasks/${skipped.body.id}`).send({
+      date: validTask.date, status: 'active',
+    })
+    expect(combined.status).toBe(200)
+    expect(combined.body.sortOrder).toBeGreaterThan(reactivated.body.sortOrder as number)
+  })
+
+  it('preserves an active task order on unrelated edits and accepts fractional order updates', async () => {
+    const created = await request(app).post('/api/tasks').send(validTask)
+    const assigned = created.body.sortOrder as number
+    const edited = await request(app).put(`/api/tasks/${created.body.id}`).send({ title: 'Edited' })
+    expect(edited.body.sortOrder).toBe(assigned)
+    const reordered = await request(app).put(`/api/tasks/${created.body.id}`).send({ sortOrder: 4.5 })
+    expect(reordered.status).toBe(200)
+    expect(reordered.body.sortOrder).toBe(4.5)
+    expect(store.getTasks().find(task => task.id === created.body.id)?.sortOrder).toBe(4.5)
+    const reloaded = await request(app).get('/api/tasks')
+    expect(reloaded.body.find((task: { id: string; sortOrder: number }) => task.id === created.body.id).sortOrder)
+      .toBe(4.5)
+  })
+
+  it('rejects non-numeric task order updates', async () => {
+    const created = await request(app).post('/api/tasks').send(validTask)
+    const result = await request(app).put(`/api/tasks/${created.body.id}`).send({ sortOrder: 'Infinity' })
+    expect(result.status).toBe(400)
+  })
+
+  it('keeps non-active task status and order when its date changes', async () => {
+    const created = await request(app).post('/api/tasks').send({ ...validTask, status: 'completed' })
+    const moved = await request(app).put(`/api/tasks/${created.body.id}`).send({ date: '2024-01-02' })
+    expect(moved.status).toBe(200)
+    expect(moved.body.status).toBe('completed')
+    expect(Number.isFinite(created.body.sortOrder)).toBe(true)
+    expect(moved.body.sortOrder).toBe(created.body.sortOrder)
+  })
+
   it('POST /api/tasks creates a task', async () => {
     const res = await request(app).post('/api/tasks').send(validTask)
     expect(res.status).toBe(201)

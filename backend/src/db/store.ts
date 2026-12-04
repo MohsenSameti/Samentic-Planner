@@ -314,9 +314,42 @@ export class DbStore {
 
   // --- Tasks -----------------------------------------------------------
 
+  private nextActiveSortOrder(date: string, excludingTaskId?: string): number {
+    const orderedActiveTasks = this.db
+      .select({ id: tasks.id, sortOrder: tasks.sortOrder, createdAt: tasks.createdAt })
+      .from(tasks)
+      .where(and(eq(tasks.date, date), eq(tasks.status, 'active')))
+      .all()
+      .filter((task) => task.id !== excludingTaskId)
+      .sort((left, right) =>
+        left.sortOrder - right.sortOrder
+        || left.createdAt - right.createdAt
+        || left.id.localeCompare(right.id)
+      );
+
+    const lastOrder = orderedActiveTasks.at(-1)?.sortOrder;
+    if (lastOrder === undefined) return 0;
+    const nextOrder = lastOrder + 1;
+    if (Number.isFinite(nextOrder) && nextOrder > lastOrder) return nextOrder;
+
+    // A finite number may have no representable successor. Normalize only
+    // this exceptional append case, preserving the current total order.
+    orderedActiveTasks.forEach((task, index) => {
+      this.db.update(tasks).set({ sortOrder: index }).where(eq(tasks.id, task.id)).run();
+    });
+    return orderedActiveTasks.length;
+  }
+
   public addTask(task: Task): Task {
-    this.db.insert(tasks).values(task).run();
-    return task;
+    let savedTask = task;
+    this.db.transaction(() => {
+      const sortOrder = task.status === 'active'
+        ? this.nextActiveSortOrder(task.date)
+        : task.sortOrder;
+      savedTask = { ...task, sortOrder };
+      this.db.insert(tasks).values(savedTask).run();
+    });
+    return savedTask;
   }
 
   public updateTask(id: string, data: Partial<Task>): Task | null {
@@ -327,7 +360,14 @@ export class DbStore {
       .limit(1)
       .all()[0];
     if (!existing) return null;
-    const merged = { ...existing, ...data, id: existing.id };
+    const mergedDate = data.date ?? existing.date;
+    const mergedStatus = data.status ?? existing.status;
+    const needsActivePlacement = mergedStatus === 'active'
+      && (existing.status !== 'active' || mergedDate !== existing.date);
+    const sortOrder = needsActivePlacement
+      ? this.nextActiveSortOrder(mergedDate, existing.id)
+      : data.sortOrder ?? existing.sortOrder;
+    const merged = { ...existing, ...data, sortOrder, id: existing.id };
     this.db.update(tasks).set(merged).where(eq(tasks.id, id)).run();
     this.appliedTaskStatusChanges.delete(id);
     return merged;

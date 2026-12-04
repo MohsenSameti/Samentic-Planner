@@ -180,8 +180,8 @@ describe('DayColumn', () => {
 
   it('renders a collapsed cancelled tray and reveals cancelled tasks on expansion', async () => {
     const tasks: Task[] = [
-      { id: 'active', projectId: 'p1', title: 'Active task', description: '', date: baseProps.date, status: 'active', notes: '', createdAt: now, updatedAt: now },
-      { id: 'cancelled', projectId: 'p1', title: 'Cancelled task', description: '', date: baseProps.date, status: 'cancelled', notes: '', createdAt: now, updatedAt: now },
+      { id: 'active', projectId: 'p1', title: 'Active task', description: '', date: baseProps.date, status: 'active', notes: '', sortOrder: 0, createdAt: now, updatedAt: now },
+      { id: 'cancelled', projectId: 'p1', title: 'Cancelled task', description: '', date: baseProps.date, status: 'cancelled', notes: '', sortOrder: 0, createdAt: now, updatedAt: now },
     ]
     const wrapper = mount(DayColumn, { props: { ...baseProps, tasks } })
 
@@ -203,7 +203,7 @@ describe('DayColumn', () => {
   it('does not show the empty-state add-task button when there are tasks', () => {
     const task: Task = {
       id: 't1', projectId: 'p1', title: 'A', description: '',
-      date: '2024-01-01', status: 'active', notes: '', createdAt: now, updatedAt: now,
+      date: '2024-01-01', status: 'active', notes: '', sortOrder: 0, createdAt: now, updatedAt: now,
     }
     const wrapper = mount(DayColumn, { props: { ...baseProps, tasks: [task] } })
     expect(wrapper.find('.empty-state-add').exists()).toBe(false)
@@ -221,8 +221,8 @@ describe('DayColumn', () => {
 
   it('renders a TaskCard for each task', () => {
     const tasks: Task[] = [
-      { id: 't1', projectId: 'p1', title: 'A', description: '', date: '2024-01-01', status: 'active', notes: '', createdAt: now, updatedAt: now },
-      { id: 't2', projectId: 'p1', title: 'B', description: '', date: '2024-01-01', status: 'active', notes: '', createdAt: now, updatedAt: now },
+      { id: 't1', projectId: 'p1', title: 'A', description: '', date: '2024-01-01', status: 'active', notes: '', sortOrder: 0, createdAt: now, updatedAt: now },
+      { id: 't2', projectId: 'p1', title: 'B', description: '', date: '2024-01-01', status: 'active', notes: '', sortOrder: 0, createdAt: now, updatedAt: now },
     ]
     const wrapper = mount(DayColumn, { props: { ...baseProps, tasks } })
     const cards = wrapper.findAllComponents({ name: 'TaskCard' })
@@ -254,6 +254,7 @@ describe('DayColumn', () => {
       date: '2024-01-01',
       status: 'active',
       notes: '',
+      sortOrder: 0,
       createdAt: now,
       updatedAt: now,
       ...over,
@@ -489,7 +490,7 @@ describe('DayColumn', () => {
       // rather than wrapper.emitted(...) pins the new contract.
       const task: Task = {
         id: 't1', projectId: 'p1', title: 'A', description: '',
-        date: '2024-01-01', status: 'active', notes: '', createdAt: now, updatedAt: now,
+        date: '2024-01-01', status: 'active', notes: '', sortOrder: 0, createdAt: now, updatedAt: now,
       }
       const { wrapper, actions } = mountWithActions(DayColumn, { props: { ...baseProps, tasks: [task] } })
       const card = wrapper.findComponent({ name: 'TaskCard' })
@@ -910,7 +911,7 @@ describe('DayColumn', () => {
       const task: Task = {
         id: 't1', projectId: 'p1', title: 'A', description: '',
         date: '2024-01-01', status: 'active', notes: '',
-        createdAt: now, updatedAt: now,
+        sortOrder: 0, createdAt: now, updatedAt: now,
       }
       const wrapper = mount(DayColumn, {
         props: { ...baseProps, tasks: [task], pendingTaskIds: new Set(['t1']) },
@@ -924,7 +925,7 @@ describe('DayColumn', () => {
       const task: Task = {
         id: 't1', projectId: 'p1', title: 'A', description: '',
         date: '2024-01-01', status: 'active', notes: '',
-        createdAt: now, updatedAt: now,
+        sortOrder: 0, createdAt: now, updatedAt: now,
       }
       const wrapper = mount(DayColumn, {
         props: { ...baseProps, tasks: [task] },
@@ -950,7 +951,7 @@ describe('DayColumn', () => {
   describe('progress chip removed (spec §24)', () => {
     const chipTask: Task = {
       id: 't1', projectId: 'p1', title: 'A', description: '',
-      date: '2024-01-01', status: 'active', notes: '', createdAt: now, updatedAt: now,
+      date: '2024-01-01', status: 'active', notes: '', sortOrder: 0, createdAt: now, updatedAt: now,
     }
 
     it.each([
@@ -996,7 +997,7 @@ describe('DayColumn', () => {
       const task: Task = {
         id: 't1', projectId: 'p1', title: 'A', description: '',
         date: '2024-01-01', status: 'active', notes: '',
-        createdAt: now, updatedAt: now,
+        sortOrder: 0, createdAt: now, updatedAt: now,
       }
       const wrapper = mount(DayColumn, { props: { ...baseProps, tasks: [task] } })
       expect(wrapper.find('.empty-state-add').exists()).toBe(false)

@@ -22,6 +22,7 @@ const baseTask: Task = {
   date: '2024-01-01',
   status: 'active',
   notes: '',
+  sortOrder: 0,
   createdAt: now,
   updatedAt: now,
 }
@@ -263,7 +264,7 @@ describe('TaskCard', () => {
   })
 
   describe('draggable', () => {
-    it('is draggable when the task is not cancelled', () => {
+    it('is draggable when the task is active', () => {
       const wrapper = mount(TaskCard, {
         props: { task: baseTask, project: baseProject },
       })
@@ -277,14 +278,12 @@ describe('TaskCard', () => {
       expect(wrapper.find('.task-card').attributes('draggable')).toBe('false')
     })
 
-    it('is draggable when the task is skipped (deferred, not terminal)', () => {
-      // Skipping is a temporary deferral; the user may still want to
-      // drag the task to another day or reorder within the column.
-      // Only `cancelled` is the drag-disabled state.
+    it('is not draggable when the task is skipped', () => {
+      // Priority and drag operations apply only to active tasks.
       const wrapper = mount(TaskCard, {
         props: { task: { ...baseTask, status: 'skipped' }, project: baseProject },
       })
-      expect(wrapper.find('.task-card').attributes('draggable')).toBe('true')
+      expect(wrapper.find('.task-card').attributes('draggable')).toBe('false')
     })
   })
 

@@ -95,7 +95,7 @@ describe('api', () => {
     })
 
     it('sends lifecycle commands without a stale notes snapshot', async () => {
-      const task: Task = { id: 't1', projectId: '', title: 'Task', description: '', date: '2026-05-13', status: 'skipped', notes: 'Latest\nSkip reason: Blocked', createdAt: 1, updatedAt: 1 }
+      const task: Task = { id: 't1', projectId: '', title: 'Task', description: '', date: '2026-05-13', status: 'skipped', notes: 'Latest\nSkip reason: Blocked', sortOrder: 0, createdAt: 1, updatedAt: 1 }
       const fetchSpy = vi.fn<typeof fetch>().mockResolvedValue(jsonResponse(task))
       vi.stubGlobal('fetch', fetchSpy)
       expect(await api.changeTaskStatus('t1', 'skipped', 'Blocked')).toEqual(task)
@@ -262,7 +262,7 @@ describe('api', () => {
     it('exposes task mutations', async () => {
       const task: Task = {
         id: 't1', title: 'A', projectId: 'p1', description: '',
-        date: '2024-01-01', status: 'active', notes: '', createdAt: 1, updatedAt: 1,
+        date: '2024-01-01', status: 'active', notes: '', sortOrder: 0, createdAt: 1, updatedAt: 1,
       }
       const fetchSpy = vi
         .fn()

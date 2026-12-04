@@ -64,6 +64,8 @@ export interface DayActions {
   editTask: (task: Task) => void
   /** Open the move-to-day modal seeded with the given task. */
   moveTask: (task: Task) => void
+  /** Reorder against the owning day's complete, filtered active list. */
+  moveTaskPriority: (task: Task, direction: 'up' | 'down', visibleTasks: readonly Task[]) => Promise<void> | void
   /** Toggle between `active` and `completed`. */
   toggleTaskStatus: (task: Task) => void
   /** Open the optional cancellation-reason dialog. */

@@ -6,7 +6,7 @@ import type { Task } from '../types'
 enableAutoUnmount(afterEach)
 const task: Task = {
   id: 't1', title: 'Review launch', description: '', projectId: '', date: '2026-05-13',
-  status: 'active', notes: 'Progress', createdAt: 1, updatedAt: 1,
+  status: 'active', notes: 'Progress', sortOrder: 0, createdAt: 1, updatedAt: 1,
 }
 
 function render(status: 'skipped' | 'cancelled' = 'skipped') {

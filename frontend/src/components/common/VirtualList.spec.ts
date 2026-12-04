@@ -16,6 +16,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { mount } from '@vue/test-utils'
 import { defineComponent, h, nextTick, type PropType } from 'vue'
 import VirtualList from './VirtualList.vue'
+import type { ListGeometryHandle } from '../../utils/listGeometry'
 
 interface RowItem {
   id: string
@@ -70,6 +71,7 @@ const Harness = defineComponent({
     threshold: { type: Number, default: 50 },
     items: { type: Array as () => RowItem[], required: true },
     scrollElement: { type: Object as PropType<HTMLElement>, default: undefined },
+    pinnedItemId: { type: String, default: undefined },
   },
   components: { VirtualList },
   setup(props) {
@@ -80,12 +82,14 @@ const Harness = defineComponent({
         threshold: props.threshold,
         overscan: 0,
         scrollElement: props.scrollElement,
+        pinnedItemId: props.pinnedItemId,
       }, {
-        default: (slot: { item: RowItem }) =>
+        default: (slot: { item: RowItem; index: number }) =>
           h('div', {
             class: 'row',
             'data-id': slot.item.id,
             'data-height': slot.item.height,
+            'data-index': slot.index,
             style: { height: `${slot.item.height}px` },
           }, slot.item.id),
       })
@@ -249,5 +253,81 @@ describe('VirtualList — virtualized path (above threshold, spec §20)', () => 
       const top = match ? Number(match[1]) : NaN
       expect(top).toBeCloseTo(i * 80, 0)
     })
+  })
+})
+
+describe('VirtualList — drag pinning and geometry', () => {
+  it('keeps only the source and viewport mounted with original indices, offsets and total height', async () => {
+    const wrapper = mount(Harness, { props: { items: itemsWithHeights(100), pinnedItemId: 'r1' } })
+    await setContainerHeight(160)
+    const source = wrapper.get('.row[data-id="r1"]').element
+    measureRow(source.parentElement!, 120)
+    await nextTick()
+    const container = wrapper.get('.virtual-list-container')
+    ;(container.element as HTMLElement).scrollTop = 6440
+    await container.trigger('scroll')
+
+    expect(wrapper.get('.row[data-id="r1"]').element).toBe(source)
+    expect(wrapper.findAll('.row').map(row => row.attributes('data-id'))).toEqual(['r1', 'r80', 'r81'])
+    expect(wrapper.get('.row[data-id="r80"]').attributes('data-index')).toBe('80')
+    expect((wrapper.get('.row[data-id="r80"]').element.parentElement as HTMLElement).style.transform).toBe('translateY(6440px)')
+    expect((wrapper.get('.virtual-list-wrapper').element as HTMLElement).style.height).toBe('8040px')
+    const geometry = wrapper.getComponent(VirtualList).vm as unknown as ListGeometryHandle
+    expect(geometry.getGeometry().rows[80]?.offset).toBe(6440)
+    expect(geometry.getGeometry().findInsertionIndex(6500)).toBe(81)
+
+    await wrapper.setProps({ pinnedItemId: 'r80' })
+    expect(wrapper.findAll('.row[data-id="r80"]')).toHaveLength(1)
+    expect(wrapper.find('.row[data-id="r1"]').exists()).toBe(false)
+    await wrapper.setProps({ pinnedItemId: undefined })
+    wrapper.unmount()
+  })
+
+  it('preserves source DOM through threshold transitions and removes obsolete observers', async () => {
+    const wrapper = mount(Harness, { props: { items: itemsWithHeights(51), pinnedItemId: 'r0' } })
+    await setContainerHeight(160)
+    const source = wrapper.get('.row[data-id="r0"]').element
+    const rowObserver = observers.find(observer => observer.observe.mock.calls.some(([node]) => node === source.parentElement))
+    await wrapper.setProps({ items: itemsWithHeights(50) })
+    expect(wrapper.get('.row[data-id="r0"]').element).toBe(source)
+    expect(rowObserver?.disconnect).toHaveBeenCalled()
+    await wrapper.setProps({ items: itemsWithHeights(51) })
+    await setContainerHeight(160)
+    expect(wrapper.get('.row[data-id="r0"]').element).toBe(source)
+    expect(wrapper.findAll('.row').length).toBeLessThan(51)
+    wrapper.unmount()
+  })
+
+  it('pins with an external owner while keeping quick-add offsets and a single scrollbar', async () => {
+    const owner = document.createElement('div')
+    Object.defineProperty(owner, 'clientHeight', { value: 160 })
+    vi.spyOn(owner, 'getBoundingClientRect').mockReturnValue(new DOMRect(0, 20, 200, 160))
+    const wrapper = mount(Harness, { props: { items: itemsWithHeights(100), pinnedItemId: 'r0', scrollElement: owner } })
+    const list = wrapper.get('.virtual-list-container').element
+    vi.spyOn(list, 'getBoundingClientRect').mockImplementation(() => new DOMRect(0, 140 - owner.scrollTop, 200, 8000))
+    owner.scrollTop = 6520
+    owner.dispatchEvent(new Event('scroll'))
+    await nextTick()
+    expect(wrapper.findAll('.row').map(row => row.attributes('data-id'))).toEqual(['r0', 'r80', 'r81'])
+    expect((list as HTMLElement).style.overflowY).toBe('visible')
+    const handle = wrapper.getComponent(VirtualList).vm as unknown as ListGeometryHandle
+    expect(handle.getElement()).toBe(list)
+    expect(handle.getGeometry().rows[80]?.offset).toBe(6400)
+    wrapper.unmount()
+  })
+
+  it('reads actual plain-row geometry, including gaps, without installing observers', () => {
+    const wrapper = mount(Harness, { props: { items: itemsWithHeights(3) } })
+    const handle = wrapper.getComponent(VirtualList).vm as unknown as ListGeometryHandle
+    vi.spyOn(handle.getElement()!, 'getBoundingClientRect').mockReturnValue(new DOMRect(0, 100, 200, 240))
+    wrapper.findAll('.virtual-list-item').forEach((row, index) => {
+      vi.spyOn(row.element, 'getBoundingClientRect').mockReturnValue(new DOMRect(0, 100 + index * 70, 200, 60))
+    })
+    const geometry = handle.getGeometry()
+    expect(geometry.rows.map(row => [row.offset, row.height, row.measured])).toEqual([[0, 60, true], [70, 60, true], [140, 60, true]])
+    expect(geometry.totalHeight).toBe(200)
+    expect(geometry.findInsertionIndex(101)).toBe(2)
+    expect(observers).toHaveLength(0)
+    wrapper.unmount()
   })
 })

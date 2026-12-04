@@ -47,6 +47,7 @@ function makeTask(overrides: Partial<Task> & { id: string; projectId: string; ti
     date: overrides.date,
     status: overrides.status ?? 'active',
     notes: overrides.notes ?? '',
+    sortOrder: overrides.sortOrder ?? overrides.createdAt ?? now,
     createdAt: overrides.createdAt ?? now,
     updatedAt: overrides.updatedAt ?? now,
   }
@@ -194,14 +195,22 @@ describe('DbStore', () => {
   describe('tasks', () => {
     it('adds a task', () => {
       const task = makeTask({ id: 't1', projectId: 'p1', title: 'A', date: '2024-01-01' })
-      expect(store.addTask(task)).toEqual(task)
-      expect(store.getTasks()).toContainEqual(task)
+      const added = store.addTask(task)
+      expect(added.sortOrder).toBe(0)
+      expect(store.getTasks()).toContainEqual(added)
     })
 
     it('updates task status', () => {
       store.addTask(makeTask({ id: 't1', projectId: 'p1', title: 'A', date: '2024-01-01' }))
       const updated = store.updateTask('t1', { status: 'completed' })
       expect(updated?.status).toBe('completed')
+    })
+
+    it('persists fractional active-task order updates', () => {
+      store.addTask(makeTask({ id: 't1', projectId: 'p1', title: 'A', date: '2024-01-01' }))
+      const updated = store.updateTask('t1', { sortOrder: 1.25 })
+      expect(updated?.sortOrder).toBe(1.25)
+      expect(store.getTasks()[0]?.sortOrder).toBe(1.25)
     })
 
     it('returns null when updating a non-existent task', () => {

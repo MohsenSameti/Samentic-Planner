@@ -16,7 +16,7 @@ vi.mock('./api', async importOriginal => {
 })
 const task: Task = {
   id: 't1', title: 'Investigate', description: 'Initial intent', projectId: 'p1', date: '2026-05-13',
-  status: 'active', notes: 'Original notes', createdAt: 1, updatedAt: 1,
+  status: 'active', notes: 'Original notes', sortOrder: 0, createdAt: 1, updatedAt: 1,
 }
 const state: State = {
   tasks: [task], projects: [{ id: 'p1', name: 'Project', color: '#123456', createdAt: 1, updatedAt: 1 }],

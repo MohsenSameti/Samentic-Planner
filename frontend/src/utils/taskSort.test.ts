@@ -17,6 +17,7 @@ const t = (id: string, status: Task['status'], createdAt: number): Task => ({
   date: '2024-01-01',
   status,
   notes: '',
+  sortOrder: createdAt,
   createdAt,
   updatedAt: createdAt,
 })
@@ -63,5 +64,22 @@ describe('compareTasksByStatus', () => {
     ]
     const sorted = [...tasks].sort(compareTasksByStatus)
     expect(sorted.map(x => x.id)).toEqual(['a', 'b', 'c'])
+  })
+})
+
+describe('active priority', () => {
+  it('uses persisted order before creation time, with deterministic creation and ID ties', () => {
+    const tasks = [
+      { ...t('later', 'active', 1), sortOrder: 20 },
+      { ...t('b', 'active', 3), sortOrder: 10 },
+      { ...t('a', 'active', 3), sortOrder: 10 },
+      { ...t('older', 'active', 2), sortOrder: 10 },
+    ]
+    expect(tasks.sort(compareTasksByStatus).map(task => task.id)).toEqual(['older', 'a', 'b', 'later'])
+  })
+
+  it.each(['completed', 'skipped', 'cancelled'] as const)('ignores priority for %s tasks', status => {
+    const tasks = [{ ...t('new', status, 2), sortOrder: -10 }, { ...t('old', status, 1), sortOrder: 10 }]
+    expect(tasks.sort(compareTasksByStatus).map(task => task.id)).toEqual(['old', 'new'])
   })
 })

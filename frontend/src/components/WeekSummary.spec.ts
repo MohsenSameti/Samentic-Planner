@@ -30,6 +30,7 @@ const task = (id: string, date: string, status: Task['status']): Task => ({
   date,
   status,
   notes: '',
+  sortOrder: 0,
   createdAt: now,
   updatedAt: now,
 })

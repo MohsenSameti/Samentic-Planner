@@ -35,6 +35,7 @@ export const TaskSchema = z.object({
   date: z.string().regex(ISO_DATE, 'Must be ISO date (YYYY-MM-DD)'),
   status: z.enum(['active', 'completed', 'skipped', 'cancelled']),
   notes: z.string(),
+  sortOrder: z.number().finite(),
   createdAt: z.number().int().positive(),
   updatedAt: z.number().int().positive(),
 });
@@ -43,6 +44,7 @@ export const CreateTaskSchema = TaskSchema.omit({
   id: true,
   createdAt: true,
   updatedAt: true,
+  sortOrder: true,
 });
 
 export const UpdateTaskSchema = TaskSchema.partial();

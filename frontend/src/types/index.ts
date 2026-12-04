@@ -14,6 +14,7 @@ export interface Task {
   date: string
   status: 'active' | 'completed' | 'skipped' | 'cancelled'
   notes: string
+  sortOrder: number
   createdAt: number
   updatedAt: number
 }

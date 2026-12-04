@@ -20,7 +20,7 @@ const NOW = Date.now()
 
 const baseTask: Task = {
   id: 't1', projectId: 'p1', title: 'A', description: '',
-  date: '2024-01-01', status: 'active', notes: '', createdAt: NOW, updatedAt: NOW,
+  date: '2024-01-01', status: 'active', notes: '', sortOrder: 0, createdAt: NOW, updatedAt: NOW,
 }
 
 const baseProps = {
