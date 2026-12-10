@@ -223,6 +223,42 @@ describe('DbStore', () => {
       expect(store.getTasks()).toHaveLength(0)
     })
 
+    it('reads an inclusive date range from SQLite without returning other dates', () => {
+      const dates = ['2024-02-25', '2024-02-26', '2024-03-03', '2024-03-04']
+      dates.forEach((date, index) => {
+        store.addTask(makeTask({ id: `t${index}`, projectId: 'default', title: `Task ${index}`, date }))
+      })
+
+      expect(store.getTasksInRange({ start: '2024-02-26', end: '2024-03-03' }).map(task => task.date))
+        .toEqual(['2024-02-26', '2024-03-03'])
+    })
+
+    it('returns server-authoritative counts per current project and total task count', () => {
+      store.addProject(makeProject({ id: 'p1', name: 'Project 1' }))
+      store.addTask(makeTask({ id: 't1', projectId: 'default', title: 'A', date: '2024-01-01' }))
+      store.addTask(makeTask({ id: 't2', projectId: 'p1', title: 'B', date: '2024-01-02' }))
+
+      expect(store.getTaskCounts()).toEqual({
+        projectTaskCounts: { default: 1, p1: 1 },
+        totalTaskCount: 2,
+        projectActiveTaskCounts: { default: 1, p1: 1 },
+        totalActiveTaskCount: 2,
+      })
+    })
+
+    it('counts non-cancelled work globally for sidebar badges separately from deletion totals', () => {
+      store.addProject(makeProject({ id: 'p1', name: 'Project 1' }))
+      for (const [index, status] of (['active', 'completed', 'skipped', 'cancelled'] as const).entries()) {
+        store.addTask(makeTask({ id: `badge-${index}`, projectId: 'p1', title: status, date: '2030-01-01', status }))
+      }
+      store.addTask(makeTask({ id: 'detached', projectId: '', title: 'Detached', date: '1999-01-01' }))
+      expect(store.getTaskCounts()).toMatchObject({
+        projectTaskCounts: { default: 0, p1: 4 }, totalTaskCount: 5,
+        projectActiveTaskCounts: { default: 0, p1: 3 }, totalActiveTaskCount: 4,
+      })
+      expect(store.getBootstrap()).toMatchObject({ projectActiveTaskCounts: { default: 0, p1: 3 }, totalActiveTaskCount: 4 })
+    })
+
     it('returns false when deleting a non-existent task', () => {
       expect(store.deleteTask('missing')).toBe(false)
     })

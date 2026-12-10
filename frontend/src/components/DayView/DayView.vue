@@ -43,7 +43,7 @@ interface Summary {
   propertyValues: SummaryPropertyValue[]
 }
 
-const props = defineProps<{
+const props = withDefaults(defineProps<{
   /** ISO date (`YYYY-MM-DD`) of the focused day. */
   date: string
   /** Day-of-month number, Gregorian. */
@@ -67,7 +67,12 @@ const props = defineProps<{
   /** Pre-aggregated counts and per-property day's values. */
   summary: Summary
   pendingTaskIds?: ReadonlySet<string>
-}>()
+  rangeStatus?: 'idle' | 'loading' | 'ready' | 'error'
+  rangeError?: string | null
+}>(), {
+  rangeStatus: 'ready',
+  rangeError: null,
+})
 
 /**
  * All emits here are forwarded to `App.vue`. DayView doesn't know
@@ -102,6 +107,7 @@ const emit = defineEmits<{
   (e: 'cancel-task', task: Task): void
   (e: 'restore-task', task: Task): void
   (e: 'delete-task', task: Task): void
+  (e: 'retry-range'): void
 }>()
 
 /* ------------------------------------------------------------------ */
@@ -347,8 +353,9 @@ function onDeleteTask(task: Task): void {
       </div>
     </header>
 
-    <!-- Summary line: counts + per-property badges for the day. -->
-    <div class="day-view-summary">
+    <template v-if="rangeStatus === 'ready'">
+      <!-- Summary line: counts + per-property badges for the day. -->
+      <div class="day-view-summary">
       <span class="day-view-summary-counts">
         <span class="day-view-summary-count">{{ summary.active }} {{ t('active') }}</span>
         <span class="day-view-summary-sep" aria-hidden="true">·</span>
@@ -525,6 +532,27 @@ function onDeleteTask(task: Task): void {
         </div>
       </div>
     </div>
+    </template>
+
+    <div
+      v-else-if="rangeStatus === 'error' && rangeError !== null"
+      class="range-state range-error"
+      role="alert"
+    >
+      <p>{{ t('Could not load tasks for this week.') }}</p>
+      <button type="button" class="btn btn-primary" @click="emit('retry-range')">
+        {{ t('Retry') }}
+      </button>
+    </div>
+    <div
+      v-else
+      class="range-state"
+      role="status"
+      aria-live="polite"
+      aria-busy="true"
+    >
+      <p>{{ t('Loading tasks…') }}</p>
+    </div>
   </div>
 </template>
 
@@ -536,6 +564,26 @@ function onDeleteTask(task: Task): void {
   max-width: 960px;
   margin: 0 auto;
   width: 100%;
+  flex: 1;
+  min-height: 0;
+}
+
+.range-state {
+  display: flex;
+  flex: 1;
+  min-height: 220px;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: var(--space-4);
+  padding: var(--space-4);
+  text-align: center;
+  color: var(--text-secondary);
+}
+
+.range-state p {
+  margin: 0;
+  color: var(--text-primary);
 }
 
 /* Header ------------------------------------------------------------------ */

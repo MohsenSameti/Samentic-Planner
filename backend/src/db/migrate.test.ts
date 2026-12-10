@@ -47,4 +47,33 @@ describe('task order migration', () => {
       db.$client.close()
     }
   })
+
+  it('adds an index for bounded date reads without changing existing task rows', () => {
+    const db = openDb(':memory:')
+    try {
+      db.$client.exec(`
+        CREATE TABLE "__drizzle_migrations" (
+          id INTEGER PRIMARY KEY,
+          hash TEXT NOT NULL,
+          created_at NUMERIC
+        );
+        INSERT INTO "__drizzle_migrations" (id, hash, created_at)
+          VALUES (2, 'legacy', 1796322247400);
+        CREATE TABLE tasks (
+          id TEXT PRIMARY KEY NOT NULL,
+          date TEXT NOT NULL
+        );
+        INSERT INTO tasks VALUES ('kept-task', '2024-02-29');
+      `)
+
+      runMigrations(db)
+
+      const rows = db.$client.prepare('SELECT id, date FROM tasks').all()
+      const indexes = db.$client.pragma('index_list(tasks)') as { name: string }[]
+      expect(rows).toEqual([{ id: 'kept-task', date: '2024-02-29' }])
+      expect(indexes.map(index => index.name)).toContain('tasks_date_idx')
+    } finally {
+      db.$client.close()
+    }
+  })
 })

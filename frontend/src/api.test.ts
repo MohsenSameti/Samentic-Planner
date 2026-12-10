@@ -655,3 +655,67 @@ describe('api', () => {
     })
   })
 })
+
+describe('bounded task reads', () => {
+  it('encodes the range and parses the range response without fetching task history', async () => {
+    const range = { start: '2024-01-01', end: '2024-01-07' }
+    const response = { ...range, tasks: [] }
+    const fetchSpy = vi.fn<typeof fetch>().mockResolvedValue(jsonResponse(response))
+    vi.stubGlobal('fetch', fetchSpy)
+    expect(await api.getTaskRange(range)).toEqual(response)
+    expect(fetchSpy).toHaveBeenCalledWith('/api/tasks?start=2024-01-01&end=2024-01-07', expect.any(Object))
+  })
+
+  it('parses task-free bootstrap metadata and authoritative counts', async () => {
+    const bootstrap = {
+      projects: [], properties: [], propertyValues: [], dayNotes: [], weekNotes: [],
+      settings: { weekStart: 1, calendar: 'gregorian' },
+      totalTaskCount: 125, projectTaskCounts: { p1: 100 },
+      projectActiveTaskCounts: { p1: 75 }, totalActiveTaskCount: 90,
+    }
+    const fetchSpy = vi.fn<typeof fetch>().mockResolvedValueOnce(jsonResponse(bootstrap))
+      .mockResolvedValueOnce(jsonResponse({ totalTaskCount: 125, projectTaskCounts: { p1: 100 }, projectActiveTaskCounts: { p1: 75 }, totalActiveTaskCount: 90 }))
+    vi.stubGlobal('fetch', fetchSpy)
+    expect(await api.getBootstrap()).toEqual(bootstrap)
+    expect(await api.getTaskCounts()).toEqual({ totalTaskCount: 125, projectTaskCounts: { p1: 100 }, projectActiveTaskCounts: { p1: 75 }, totalActiveTaskCount: 90 })
+    expect(fetchSpy.mock.calls.map(call => call[0])).toEqual(['/api/bootstrap', '/api/task-counts'])
+  })
+
+  it('keeps range failures out of global toast feedback', async () => {
+    apiError.value = 'Existing mutation error'
+    vi.stubGlobal('fetch', vi.fn<typeof fetch>().mockResolvedValue(errorResponse('Invalid range', 400)))
+    await expect(api.getTaskRange({ start: 'bad & date', end: '?' })).rejects.toThrow('Invalid range')
+    expect(apiError.value).toBe('Existing mutation error')
+  })
+
+  it('encodes query metacharacters instead of adding query fields', async () => {
+    const fetchSpy = vi.fn<typeof fetch>().mockResolvedValue(errorResponse('Invalid range', 400))
+    vi.stubGlobal('fetch', fetchSpy)
+    await expect(api.getTaskRange({ start: 'bad & date', end: '?' })).rejects.toThrow()
+    expect(fetchSpy.mock.calls[0]?.[0]).toBe('/api/tasks?start=bad+%26+date&end=%3F')
+  })
+
+  it('does not retry or report an intentional abort', async () => {
+    const controller = new AbortController()
+    const fetchSpy = vi.fn<typeof fetch>().mockRejectedValue(new DOMException('Aborted', 'AbortError'))
+    vi.stubGlobal('fetch', fetchSpy)
+    await expect(api.getTaskRange({ start: '2024-01-01', end: '2024-01-07' }, controller.signal)).rejects.toThrow('Aborted')
+    expect(fetchSpy).toHaveBeenCalledOnce()
+    expect(apiError.value).toBeNull()
+  })
+
+  it('cancels a retry backoff immediately and never fetches again', async () => {
+    vi.useFakeTimers()
+    const controller = new AbortController()
+    const fetchSpy = vi.fn<typeof fetch>().mockRejectedValue(new TypeError('Failed to fetch'))
+    vi.stubGlobal('fetch', fetchSpy)
+    const outcome = api.getTaskRange({ start: '2024-01-01', end: '2024-01-07' }, controller.signal)
+      .then(() => null, (error: unknown) => error)
+    await vi.advanceTimersByTimeAsync(0)
+    controller.abort()
+    expect(await outcome).toMatchObject({ name: 'AbortError' })
+    await vi.advanceTimersByTimeAsync(5000)
+    expect(fetchSpy).toHaveBeenCalledOnce()
+    expect(apiError.value).toBeNull()
+  })
+})

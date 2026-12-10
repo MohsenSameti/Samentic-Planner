@@ -36,7 +36,7 @@ export interface TaskDragRequest {
 export interface TaskDragSession {
   readonly source: Readonly<Ref<TaskDragSource | null>>
   readonly destination: Readonly<Ref<TaskDragDestination | null>>
-  start(task: Pick<Task, 'id' | 'date' | 'status'>): boolean
+  start(task: Pick<Task, 'id' | 'date' | 'status' | 'recurrence'>): boolean
   over(target: TaskDragTarget, clientY: number): void
   leave(date: string): void
   takeDrop(): TaskDragRequest | null
@@ -74,6 +74,7 @@ export function resolveDragDestination(
 export function useTaskDragSession(navigation?: WatchSource<unknown>): TaskDragSession {
   const source = shallowRef<TaskDragSource | null>(null)
   const destination = shallowRef<TaskDragDestination | null>(null)
+  let recurringSource = false
   let target: TaskDragTarget | null = null
   let owner: HTMLElement | null = null
   let pointerY = 0
@@ -150,6 +151,7 @@ export function useTaskDragSession(navigation?: WatchSource<unknown>): TaskDragS
 
   function over(next: TaskDragTarget, clientY: number): void {
     if (!source.value || !Number.isFinite(clientY)) return
+    if (recurringSource && next.date !== source.value.date) { releaseTarget(); return }
     const nextOwner = next.getScrollElement()
     if (owner !== nextOwner || target?.date !== next.date) {
       releaseTarget()
@@ -184,6 +186,7 @@ export function useTaskDragSession(navigation?: WatchSource<unknown>): TaskDragS
     start(task) {
       cancel()
       if (task.status !== 'active') return false
+      recurringSource = Boolean(task.recurrence)
       source.value = { taskId: task.id, date: task.date }
       return true
     },

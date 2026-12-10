@@ -7,10 +7,18 @@ import { useI18n } from './composables/useI18n'
 
 enableAutoUnmount(afterEach)
 afterEach(() => { useI18n().setLanguage('en') })
+const { mockGetBootstrap, mockGetTaskRange } = vi.hoisted(() => ({
+  mockGetBootstrap: vi.fn(),
+  mockGetTaskRange: vi.fn(),
+}))
+
 vi.mock('./api', async importOriginal => {
   const actual = await importOriginal<typeof import('./api')>()
   return { ...actual, api: { ...actual.api,
     authStatus: vi.fn().mockResolvedValue({ authenticated: true, setupRequired: false }),
+    getBootstrap: mockGetBootstrap,
+    getTaskRange: mockGetTaskRange,
+    getTaskCounts: vi.fn().mockResolvedValue({ projectTaskCounts: {}, totalTaskCount: 3, projectActiveTaskCounts: {}, totalActiveTaskCount: 3 }),
     getState: vi.fn(), updateTask: vi.fn(),
     updateSettings: vi.fn().mockResolvedValue({ weekStart: 6, calendar: 'jalali' }),
   } }
@@ -25,13 +33,17 @@ const state: State = {
   properties: [], propertyValues: [], dayNotes: [], weekNotes: [],
   settings: { weekStart: 6, calendar: 'gregorian' },
 }
+function setRangeState(next: State): void {
+  mockGetBootstrap.mockResolvedValue({ ...structuredClone(next), projectTaskCounts: {}, totalTaskCount: next.tasks.length, projectActiveTaskCounts: {}, totalActiveTaskCount: next.tasks.filter(task => task.status !== 'cancelled').length })
+  mockGetTaskRange.mockResolvedValue({ start: '2026-05-09', end: '2026-05-15', tasks: structuredClone(next.tasks) })
+}
 
 beforeEach(() => {
   vi.useFakeTimers({ toFake: ['Date'] })
   vi.setSystemTime(new Date('2026-05-13T12:00:00Z'))
   vi.clearAllMocks()
   vi.mocked(api.updateTask).mockReset()
-  vi.mocked(api.getState).mockResolvedValue(structuredClone(state))
+  setRangeState(state)
 })
 
 describe('App shared task mutations', () => {
@@ -74,7 +86,7 @@ describe.each(['week', 'day'] as const)('App %s priority menu', view => {
   }
 
   beforeEach(() => {
-    vi.mocked(api.getState).mockResolvedValue({ ...structuredClone(state), tasks: [{ ...task, projectId: 'p1' }, hidden, second] })
+    setRangeState({ ...structuredClone(state), tasks: [{ ...task, projectId: 'p1' }, hidden, second] })
   })
 
   it('uses visible neighbours, shows pending/results, persists through reload, and keeps keyboard focus', async () => {
@@ -102,7 +114,7 @@ describe.each(['week', 'day'] as const)('App %s priority menu', view => {
     await wrapper.get('.clear-filter-btn').trigger('click')
     expect(titles(wrapper)).toEqual(['Publish', 'Review', 'Hidden'])
     wrapper.unmount()
-    vi.mocked(api.getState).mockResolvedValue({ ...structuredClone(state), tasks: [{ ...task, projectId: 'p1' }, hidden, saved] })
+    setRangeState({ ...structuredClone(state), tasks: [{ ...task, projectId: 'p1' }, hidden, saved] })
     const reloaded = await openView()
     expect(titles(reloaded)).toEqual(['Publish', 'Review', 'Hidden'])
   })
@@ -139,7 +151,7 @@ describe.each(['week', 'day'] as const)('App %s priority menu', view => {
   })
 
   it.each(['completed', 'skipped', 'cancelled'] as const)('rejects forged %s drops', async status => {
-    vi.mocked(api.getState).mockResolvedValue({ ...structuredClone(state), tasks: [{ ...task, status }] })
+    setRangeState({ ...structuredClone(state), tasks: [{ ...task, status }] })
     const wrapper = await openView()
     const target = view === 'week' ? wrapper.get('.day-column') : wrapper.get('.day-view-tasks')
     await target.trigger('drop', { dataTransfer: { getData: () => task.id } })

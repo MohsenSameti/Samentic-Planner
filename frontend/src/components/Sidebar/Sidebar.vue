@@ -19,6 +19,9 @@ const props = withDefaults(defineProps<{
   projects: Project[]
   properties: Property[]
   tasks: Task[]
+  /** Global non-cancelled counts; null means unavailable, undefined enables legacy task-array callers. */
+  projectActiveTaskCounts?: Record<string, number> | null
+  totalActiveTaskCount?: number | null
   selectedProject: string
   weeklyPropertySums: PropertyWithSum[]
   /** Current theme choice (persisted in localStorage, applied to <html>). */
@@ -56,7 +59,8 @@ const emit = defineEmits<{
  * chips. Cancelled tasks are excluded so the count reflects work
  * that's actually pending.
  */
-const taskCounts = computed<Record<string, number>>(() => {
+const taskCounts = computed<Record<string, number> | null>(() => {
+  if (props.projectActiveTaskCounts !== undefined) return props.projectActiveTaskCounts
   const counts: Record<string, number> = {}
   for (const task of props.tasks) {
     if (task.status === 'cancelled') continue
@@ -65,8 +69,10 @@ const taskCounts = computed<Record<string, number>>(() => {
   return counts
 })
 
-const totalActiveTasks = computed<number>(() =>
-  props.tasks.filter(t => t.status !== 'cancelled').length,
+const totalActiveTasks = computed<number | null>(() =>
+  props.totalActiveTaskCount !== undefined
+    ? props.totalActiveTaskCount
+    : props.tasks.filter(t => t.status !== 'cancelled').length,
 )
 </script>
 

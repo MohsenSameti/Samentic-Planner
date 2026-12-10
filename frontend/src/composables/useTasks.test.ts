@@ -8,14 +8,17 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { compareTasksByStatus } from '../utils/taskSort'
 import { useTasks } from './useTasks.js'
-import type { Task } from '../types/index.js'
+import type { Task, TaskRangeResponse } from '../types/index.js'
 
 // Stub the entire `api` module so the composable sees a deterministic
 // surface — the composable never sees the real network, only `api.*`.
 vi.mock('../api.js', async () => ({
+  resetApiSession: vi.fn(),
   apiError: (await import('vue')).ref<string | null>(null),
   api: {
     getTasks: vi.fn(),
+    getTaskRange: vi.fn(),
+    getTaskCounts: vi.fn(),
     createTask: vi.fn(),
     updateTask: vi.fn(),
     changeTaskStatus: vi.fn(),
@@ -380,22 +383,22 @@ describe('useTasks queued mutation intent', () => {
     const originals = [mockTask({ id: 'a', sortOrder: 1 }), mockTask({ id: 'b', sortOrder: 1 }), mockTask({ id: 'c', sortOrder: 2 })]
     store.tasks.value = originals.map(task => ({ ...task }))
     const firstSave = deferred<Task>()
-    const reload = deferred<Task[]>()
+    const reload = deferred<TaskRangeResponse>()
     const dateSave = deferred<Task>()
     vi.mocked(api.updateTask).mockImplementation(async (id, patch) => {
       if (patch.date) return dateSave.promise
       const original = originals.find(task => task.id === id)!
       return { ...original, ...patch }
     }).mockReturnValueOnce(firstSave.promise).mockRejectedValueOnce(new Error('partial failure'))
-    vi.mocked(api.getTasks).mockReturnValueOnce(reload.promise)
+    vi.mocked(api.getTaskRange).mockReturnValueOnce(reload.promise)
     const reorder = store.reorderTask(store.tasks.value[2]!, store.tasks.value, 1)
     const outcome = reorder.then(() => null, (error: unknown) => error)
     const move = store.moveTask(store.tasks.value[1]!, '2024-01-02')
     expect(store.tasks.value[1]).toMatchObject({ date: '2024-01-02', sortOrder: 0 })
     firstSave.resolve({ ...originals[0]!, sortOrder: 0 })
-    await vi.waitFor(() => expect(api.getTasks).toHaveBeenCalledOnce())
+    await vi.waitFor(() => expect(api.getTaskRange).toHaveBeenCalledOnce())
     expect(store.tasks.value[1]).toMatchObject({ date: '2024-01-02', sortOrder: 0 })
-    reload.resolve(originals)
+    reload.resolve({ start: '2024-01-01', end: '2024-01-07', tasks: originals })
     expect(await outcome).toEqual(new Error('partial failure'))
     expect(store.tasks.value[1]).toMatchObject({ date: '2024-01-02', sortOrder: 0 })
     expect(store.pendingTaskIds.has('b')).toBe(true)
@@ -410,7 +413,7 @@ describe('useTasks queued mutation intent', () => {
     store.tasks.value = originals.map(task => ({ ...task }))
     const firstSave = deferred<Task>()
     vi.mocked(api.updateTask).mockRejectedValue(new Error('offline')).mockReturnValueOnce(firstSave.promise)
-    vi.mocked(api.getTasks).mockRejectedValue(new Error('cannot reload'))
+    vi.mocked(api.getTaskRange).mockRejectedValue(new Error('cannot reload'))
     const reorder = store.reorderTask(store.tasks.value[2]!, store.tasks.value, 1)
     const reorderOutcome = reorder.then(() => null, (error: unknown) => error)
     const move = store.moveTask(store.tasks.value[1]!, '2024-01-02')
@@ -593,11 +596,11 @@ describe('useTasks priority mutations', () => {
     const originals = [mockTask({ id: 'a', sortOrder: 1 }), mockTask({ id: 'b', sortOrder: 1 }), mockTask({ id: 'c', sortOrder: 2 })]
     store.tasks.value = originals.map(task => ({ ...task }))
     vi.mocked(api.updateTask).mockResolvedValueOnce({ ...originals[0]!, sortOrder: 0 }).mockRejectedValueOnce(new Error('partial failure'))
-    vi.mocked(api.getTasks).mockResolvedValueOnce(originals)
+    vi.mocked(api.getTaskRange).mockResolvedValueOnce({ start: '2024-01-01', end: '2024-01-07', tasks: originals })
     await expect(store.reorderTask(originals[2]!, originals, 1)).rejects.toThrow('partial failure')
     expect(api.updateTask).toHaveBeenCalledWith('a', { sortOrder: 1 })
     expect(api.updateTask).toHaveBeenCalledWith('c', { sortOrder: 2 })
-    expect(api.getTasks).toHaveBeenCalledOnce()
+    expect(api.getTaskRange).toHaveBeenCalledOnce()
     expect(store.tasks.value).toEqual(originals)
     expect(store.pendingTaskIds.size).toBe(0)
   })
@@ -607,12 +610,12 @@ describe('useTasks priority mutations', () => {
     const originals = [mockTask({ id: 'a', sortOrder: 1 }), mockTask({ id: 'b', sortOrder: 1 }), mockTask({ id: 'c', sortOrder: 2 })]
     store.tasks.value = originals.map(task => ({ ...task }))
     vi.mocked(api.updateTask).mockRejectedValue(new Error('offline'))
-    vi.mocked(api.getTasks).mockRejectedValue(new Error('cannot reload'))
+    vi.mocked(api.getTaskRange).mockRejectedValue(new Error('cannot reload'))
     await expect(store.reorderTask(originals[2]!, originals, 1)).rejects.toThrow('offline')
     const writes = vi.mocked(api.updateTask).mock.calls.length
     await expect(store.updateTask('a', { title: 'New' })).rejects.toThrow('cannot reload')
     expect(api.updateTask).toHaveBeenCalledTimes(writes)
-    vi.mocked(api.getTasks).mockResolvedValue(originals)
+    vi.mocked(api.getTaskRange).mockResolvedValue({ start: '2024-01-01', end: '2024-01-07', tasks: originals })
     vi.mocked(api.updateTask).mockResolvedValue({ ...originals[0]!, title: 'New' })
     await store.updateTask('a', { title: 'New' })
     expect(store.tasks.value[0]!.title).toBe('New')
@@ -634,7 +637,7 @@ describe('useTasks normalization recovery', () => {
       const original = originals.find(task => task.id === id)!
       return { ...original, ...patch }
     })
-    vi.mocked(api.getTasks).mockResolvedValue(originals)
+    vi.mocked(api.getTaskRange).mockResolvedValue({ start: '2024-01-01', end: '2024-01-07', tasks: originals })
     await expect(store.reorderTask(originals[2]!, originals, 1)).rejects.toThrow('save failed')
     expect(store.tasks.value).toEqual(originals)
     expect(api.updateTask).toHaveBeenCalledTimes((failedIndex + 1) * 2)
@@ -648,7 +651,7 @@ describe('useTasks normalization recovery', () => {
     const save = deferred<Task>()
     vi.mocked(api.updateTask).mockReturnValueOnce(save.promise).mockRejectedValue(new Error('offline'))
     // First write committed; its compensation and the next write fail.
-    vi.mocked(api.getTasks).mockResolvedValue([{ ...originals[0]!, sortOrder: 0 }, originals[1]!, originals[2]!])
+    vi.mocked(api.getTaskRange).mockResolvedValue({ start: '2024-01-01', end: '2024-01-07', tasks: [{ ...originals[0]!, sortOrder: 0 }, originals[1]!, originals[2]!] })
     const result = store.reorderTask(originals[2]!, originals, 1)
     store.tasks.value[0]!.notes = 'Newer local notes'
     save.resolve({ ...originals[0]!, sortOrder: 0 })
@@ -665,7 +668,7 @@ describe('useTasks normalization recovery', () => {
     const save = deferred<Task>()
     vi.mocked(api.updateTask).mockReturnValueOnce(save.promise)
     const saved = { ...moving, date: destination.date, sortOrder: 1 }
-    vi.mocked(api.getTasks).mockResolvedValue([saved, { ...destination, sortOrder: 0 }])
+    vi.mocked(api.getTaskRange).mockResolvedValue({ start: '2024-01-01', end: '2024-01-07', tasks: [saved, { ...destination, sortOrder: 0 }] })
     const result = store.moveTask(moving, destination.date)
     expect(store.tasks.value[0]).toMatchObject({ date: destination.date, sortOrder: 1 })
     expect(store.tasks.value.at(-1)!.sortOrder).toBe(0)
@@ -674,7 +677,7 @@ describe('useTasks normalization recovery', () => {
     await result
     expect(store.tasks.value.find(task => task.id === 'destination')!.sortOrder).toBe(0)
     expect(store.pendingTaskIds.size).toBe(0)
-    expect(api.getTasks).toHaveBeenCalledOnce()
+    expect(api.getTaskRange).toHaveBeenCalledOnce()
   })
 })
 
@@ -726,11 +729,11 @@ describe('useTasks creation placement reconciliation', () => {
     store.tasks.value = [destination]
     const created = mockTask({ id: 'created', sortOrder: 1 })
     vi.mocked(api.createTask).mockResolvedValueOnce(created)
-    vi.mocked(api.getTasks).mockResolvedValueOnce([{ ...destination, sortOrder: 0 }, created])
+    vi.mocked(api.getTaskRange).mockResolvedValueOnce({ start: '2024-01-01', end: '2024-01-07', tasks: [{ ...destination, sortOrder: 0 }, created] })
     await store.addTask({ projectId: 'p1', title: 'New', description: '', date: destination.date })
     expect(orderedIds(store.tasks.value)).toEqual(['destination', 'created'])
     expect(store.tasks.value.find(task => task.id === 'destination')!.sortOrder).toBe(0)
-    expect(api.getTasks).toHaveBeenCalledOnce()
+    expect(api.getTaskRange).toHaveBeenCalledOnce()
   })
 })
 

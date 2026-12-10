@@ -1,5 +1,5 @@
 import { ref } from 'vue'
-import type { Project, Task, Property, PropertyValue, DayNote, WeekNote, Settings, State, AuthStatus, AuthChangePasswordRequest } from './types'
+import type { EnableRecurrence, EnableRecurrenceResponse, EditRecurrence, DeleteRecurrence, RecurrenceMutationResponse, RecurrenceSourceIntent, RecurrenceSourceResponse, Project, Task, Property, PropertyValue, DayNote, WeekNote, Settings, State, Bootstrap, TaskDateRange, TaskRangeResponse, TaskCounts, AuthStatus, AuthChangePasswordRequest } from './types'
 
 const API = '/api'
 
@@ -90,6 +90,18 @@ export function _clearSuccessMessage(): void {
  */
 export const isLoading = ref<boolean>(false)
 
+let apiSession = 0
+
+/** Invalidate request feedback and retries when authenticated planner data resets. */
+export function resetApiSession(): void {
+  ++apiSession
+  isLoading.value = false
+}
+
+function assertApiSession(expected: number): void {
+  if (expected !== apiSession) throw new DOMException('Session changed', 'AbortError')
+}
+
 /** Number of retry attempts after the initial request fails. */
 const MAX_RETRIES = 3
 /** Delay before the next retry, in milliseconds. */
@@ -156,14 +168,18 @@ class HttpError extends Error {
  * and re-thrown with a friendlier message so callers don't have to
  * distinguish them.
  */
-async function request<T>(path: string, options?: RequestInit): Promise<T> {
+async function request<T>(path: string, options: RequestInit | undefined, session: number): Promise<T> {
+  assertApiSession(session)
+  options?.signal?.throwIfAborted()
   const res = await fetch(`${API}${path}`, {
     headers: { 'Content-Type': 'application/json' },
     ...options,
   })
 
+  assertApiSession(session)
+  options?.signal?.throwIfAborted()
   if (!res.ok) {
-    // Fire onUnauthorized callbacks for 401 responses
+    // Fire onUnauthorized callbacks for current-session 401 responses.
     if (res.status === 401) {
       for (const cb of unauthorizedCallbacks) {
         try {
@@ -178,7 +194,9 @@ async function request<T>(path: string, options?: RequestInit): Promise<T> {
     throw new HttpError(message, res.status)
   }
 
-  return (await res.json()) as T
+  const result = (await res.json()) as T
+  assertApiSession(session)
+  return result
 }
 
 /**
@@ -197,10 +215,13 @@ async function requestWithRetry<T>(
   path: string,
   options?: RequestInit,
   retries: number = MAX_RETRIES,
+  session: number = apiSession,
 ): Promise<T> {
   try {
-    return await request<T>(path, options)
+    return await request<T>(path, options, session)
   } catch (err) {
+    assertApiSession(session)
+    if (options?.signal?.aborted || (err instanceof Error && err.name === 'AbortError')) throw err
     // Client errors (4xx) are deterministic — the same request will
     // fail identically on retry (wrong password, validation failure,
     // not found). Retry only network errors and 5xx.
@@ -212,8 +233,21 @@ async function requestWithRetry<T>(
       throw err
     }
     if (retries > 0) {
-      await new Promise<void>((resolve) => setTimeout(resolve, RETRY_DELAY_MS))
-      return requestWithRetry<T>(path, options, retries - 1)
+      await new Promise<void>((resolve, reject) => {
+        const signal = options?.signal
+        const abort = () => {
+          clearTimeout(timer)
+          signal?.removeEventListener('abort', abort)
+          reject(signal?.reason ?? new DOMException('Aborted', 'AbortError'))
+        }
+        const timer = setTimeout(() => {
+          signal?.removeEventListener('abort', abort)
+          resolve()
+        }, RETRY_DELAY_MS)
+        signal?.addEventListener('abort', abort, { once: true })
+        if (signal?.aborted) abort()
+      })
+      return requestWithRetry<T>(path, options, retries - 1, session)
     }
     throw err
   }
@@ -225,14 +259,17 @@ async function requestWithRetry<T>(
  * the whole app, not per-call.
  */
 async function call<T>(path: string, options?: RequestInit): Promise<T> {
+  const session = apiSession
   isLoading.value = true
   try {
-    return await requestWithRetry<T>(path, options)
+    return await requestWithRetry<T>(path, options, MAX_RETRIES, session)
   } catch (err) {
-    apiError.value = describeError(err)
+    if (session === apiSession && !(err instanceof Error && err.name === 'AbortError')) {
+      apiError.value = describeError(err)
+    }
     throw err
   } finally {
-    isLoading.value = false
+    if (session === apiSession) isLoading.value = false
   }
 }
 
@@ -248,6 +285,10 @@ export const api = {
 
   // Tasks
   getTasks: () => call<Task[]>('/tasks'),
+  // Destination errors belong to the range's inline state, never a global toast.
+  getTaskRange: (range: TaskDateRange, signal?: AbortSignal) =>
+    requestWithRetry<TaskRangeResponse>(`/tasks?${new URLSearchParams({ start: range.start, end: range.end })}`, { signal }),
+  getTaskCounts: (signal?: AbortSignal) => requestWithRetry<TaskCounts>('/task-counts', { signal }),
   createTask: (data: Omit<Task, 'createdAt' | 'updatedAt' | 'sortOrder'>) =>
     call<Task>('/tasks', { method: 'POST', body: JSON.stringify(data) }),
   updateTask: (id: string, data: Partial<Task>) =>
@@ -256,6 +297,19 @@ export const api = {
     call<Task>(`/tasks/${id}/status`, { method: 'PUT', body: JSON.stringify({ status, reason }) }),
   deleteTask: (id: string) =>
     call<{ success: boolean }>('/tasks/' + id, { method: 'DELETE' }),
+
+  enableRecurrence: (id: string, data: EnableRecurrence) =>
+    call<EnableRecurrenceResponse>(`/tasks/${encodeURIComponent(id)}/recurrence`, { method: 'POST', body: JSON.stringify(data) }),
+  editRecurrence: (id: string, data: EditRecurrence) =>
+    call<RecurrenceMutationResponse>(`/tasks/${encodeURIComponent(id)}/recurrence`, { method: 'PUT', body: JSON.stringify(data) }),
+  deleteRecurrence: (id: string, data: DeleteRecurrence) =>
+    call<RecurrenceMutationResponse>(`/tasks/${encodeURIComponent(id)}/recurrence`, { method: 'DELETE', body: JSON.stringify(data) }),
+  stopRecurrence: (id: string) =>
+    call<RecurrenceMutationResponse>(`/tasks/${encodeURIComponent(id)}/recurrence/stop`, { method: 'POST', body: '{}' }),
+  createRecurrenceSource: (operationId: string, intent: RecurrenceSourceIntent) =>
+    call<RecurrenceSourceResponse>(`/recurrence-sources/${encodeURIComponent(operationId)}`, { method: 'POST', body: JSON.stringify(intent) }),
+  enableRecurrenceSource: (operationId: string, intent: RecurrenceSourceIntent) =>
+    call<EnableRecurrenceResponse>(`/recurrence-sources/${encodeURIComponent(operationId)}/enable`, { method: 'POST', body: JSON.stringify(intent) }),
 
   // Properties
   getProperties: () => call<Property[]>('/properties'),
@@ -280,6 +334,8 @@ export const api = {
   getWeekNotes: () => call<WeekNote[]>('/week-notes'),
   setWeekNote: (data: WeekNote) =>
     call<WeekNote>('/week-notes', { method: 'POST', body: JSON.stringify(data) }),
+
+  getBootstrap: (signal?: AbortSignal) => requestWithRetry<Bootstrap>('/bootstrap', { signal }),
 
   // Full State
   getState: () => call<State>('/state'),

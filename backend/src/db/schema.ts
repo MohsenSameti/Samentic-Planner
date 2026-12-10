@@ -29,7 +29,8 @@
  * applies a SQL-side default for these columns — every write
  * path in `db/store.ts` supplies the value explicitly.
  */
-import { integer, real, sqliteTable, text, uniqueIndex } from 'drizzle-orm/sqlite-core';
+import type { RecurrenceRule } from '../types.js';
+import { integer, real, sqliteTable, text, uniqueIndex, index } from 'drizzle-orm/sqlite-core';
 
 /** Project — top-level grouping for tasks. */
 export const projects = sqliteTable('projects', {
@@ -40,12 +41,39 @@ export const projects = sqliteTable('projects', {
   updatedAt: integer('updated_at').notNull(),
 });
 
+/** Stable series identity; exceptions survive all content/schedule changeovers. */
+export const recurrenceSeries = sqliteTable('recurrence_series', {
+  id: text('id').primaryKey(),
+  effectiveFrom: text('effective_from').notNull(),
+  endsOn: text('ends_on'),
+  createdAt: integer('created_at').notNull(),
+});
+
+/** Half-open intervals retain historical rules/content when a later edit splits them. */
+export const recurrenceIntervals = sqliteTable('recurrence_intervals', {
+  id: text('id').primaryKey(),
+  seriesId: text('series_id').notNull().references(() => recurrenceSeries.id),
+  startsOn: text('starts_on').notNull(),
+  endsBefore: text('ends_before'),
+  rule: text('rule', { mode: 'json' }).$type<RecurrenceRule>().notNull(),
+  title: text('title').notNull(),
+  description: text('description').notNull(),
+  projectId: text('project_id').notNull(),
+}, table => ({ seriesStartIdx: uniqueIndex('recurrence_intervals_series_start_idx').on(table.seriesId, table.startsOn) }));
+
+export const recurrenceExceptions = sqliteTable('recurrence_exceptions', {
+  seriesId: text('series_id').notNull().references(() => recurrenceSeries.id),
+  scheduledDate: text('scheduled_date').notNull(),
+}, table => ({ seriesDateIdx: uniqueIndex('recurrence_exceptions_series_date_idx').on(table.seriesId, table.scheduledDate) }));
+
 /** Task — dated item belonging to a project. `projectId` may be
  *  the empty string when the project has been deleted (matches
  *  the pre-refactor JSON-store behavior of "detaching" tasks
  *  rather than cascading-deleting them). */
 export const tasks = sqliteTable('tasks', {
   id: text('id').primaryKey(),
+  seriesId: text('series_id').references(() => recurrenceSeries.id),
+  scheduledDate: text('scheduled_date'),
   projectId: text('project_id').notNull(),
   title: text('title').notNull(),
   description: text('description').notNull(),
@@ -55,6 +83,17 @@ export const tasks = sqliteTable('tasks', {
   sortOrder: real('sort_order').notNull().default(0),
   createdAt: integer('created_at').notNull(),
   updatedAt: integer('updated_at').notNull(),
+}, (table) => ({
+  dateIdx: index('tasks_date_idx').on(table.date),
+  seriesScheduledIdx: uniqueIndex('tasks_series_scheduled_idx').on(table.seriesId, table.scheduledDate),
+}));
+
+/** Receipts survive source deletion so a delayed retry cannot recreate it. */
+export const recurrenceSourceReceipts = sqliteTable('recurrence_source_receipts', {
+  operationId: text('operation_id').primaryKey(),
+  taskId: text('task_id').notNull(),
+  intent: text('intent').notNull(),
+  convertedSeriesId: text('converted_series_id'),
 });
 
 /** Property — user-defined metric (e.g. "Hours", "Pages"). */

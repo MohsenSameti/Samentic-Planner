@@ -21,7 +21,7 @@ function dismissError(): void {
 
 <template>
   <Transition name="error">
-    <div v-if="apiError" class="error-notification" role="alert" aria-live="assertive">
+    <div v-if="apiError" class="error-notification" role="alert" aria-live="assertive" @mousedown.stop>
       <div class="error-content">
         <svg
           xmlns="http://www.w3.org/2000/svg"

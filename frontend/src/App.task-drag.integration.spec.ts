@@ -7,10 +7,18 @@ import type { State, Task } from './types'
 
 enableAutoUnmount(afterEach)
 afterEach(() => { useI18n().setLanguage('en') })
+const { mockGetBootstrap, mockGetTaskRange } = vi.hoisted(() => ({
+  mockGetBootstrap: vi.fn(),
+  mockGetTaskRange: vi.fn(),
+}))
+
 vi.mock('./api', async importOriginal => {
   const actual = await importOriginal<typeof import('./api')>()
   return { ...actual, api: { ...actual.api,
     authStatus: vi.fn().mockResolvedValue({ authenticated: true, setupRequired: false }),
+    getBootstrap: mockGetBootstrap,
+    getTaskRange: mockGetTaskRange,
+    getTaskCounts: vi.fn().mockResolvedValue({ projectTaskCounts: {}, totalTaskCount: 6, projectActiveTaskCounts: {}, totalActiveTaskCount: 5 }),
     getState: vi.fn(), updateTask: vi.fn(),
     updateSettings: vi.fn().mockResolvedValue({ weekStart: 6, calendar: 'jalali' }),
   } }
@@ -26,11 +34,16 @@ const state: State = {
   properties: [], propertyValues: [], dayNotes: [], weekNotes: [], settings: { weekStart: 6, calendar: 'gregorian' },
 }
 
+function setRangeState(next: State): void {
+  mockGetBootstrap.mockResolvedValue({ ...structuredClone(next), projectTaskCounts: {}, totalTaskCount: next.tasks.length, projectActiveTaskCounts: {}, totalActiveTaskCount: next.tasks.filter(task => task.status !== 'cancelled').length })
+  mockGetTaskRange.mockResolvedValue({ start: '2026-05-09', end: '2026-05-15', tasks: structuredClone(next.tasks) })
+}
+
 beforeEach(() => {
   vi.useFakeTimers({ toFake: ['Date'] })
   vi.setSystemTime(new Date('2026-05-13T12:00:00Z'))
   vi.clearAllMocks()
-  vi.mocked(api.getState).mockResolvedValue(structuredClone(state))
+  setRangeState(state)
   vi.mocked(api.updateTask).mockReset().mockImplementation(async (id, patch) => ({ ...initialTasks.find(item => item.id === id)!, ...patch }))
 })
 
@@ -81,7 +94,7 @@ describe.each(['week', 'day'] as const)('App %s task drag', view => {
     await flushPromises()
     expect(wrapper.get('[role="status"]').text()).toBe('Priority saved: Last')
     wrapper.unmount()
-    vi.mocked(api.getState).mockResolvedValue({ ...structuredClone(state), tasks: initialTasks.map(item => item.id === saved.id ? saved : item) })
+    setRangeState({ ...structuredClone(state), tasks: initialTasks.map(item => item.id === saved.id ? saved : item) })
     expect(titles(await openView())).toEqual(['Last', 'First', 'Hidden', 'Done', 'Skipped'])
   })
 
@@ -146,7 +159,7 @@ describe.each(['week', 'day'] as const)('App %s task drag', view => {
   })
 
   it.each(['completed', 'skipped', 'cancelled'] as const)('rejects forged %s drag starts and drops', async status => {
-    vi.mocked(api.getState).mockResolvedValue({ ...structuredClone(state), tasks: [task('Forged', 1, status)] })
+    setRangeState({ ...structuredClone(state), tasks: [task('Forged', 1, status)] })
     const wrapper = await openView()
     if (status === 'cancelled') await wrapper.get('.cancelled-tray-toggle').trigger('click')
     const dataTransfer = transfer('Forged')
@@ -183,7 +196,7 @@ describe.each(['week', 'day'] as const)('App %s task drag', view => {
 it.each([true, false])('cross-day drops append against all projects (visible active target: %s)', async visible => {
   const nextDate = '2026-05-14'
   const nextTasks = [task('Target hidden', 90, 'active', nextDate, visible ? 'p1' : 'p2'), task('Target done', 100, 'completed', nextDate)]
-  vi.mocked(api.getState).mockResolvedValue({ ...structuredClone(state), tasks: [...initialTasks, ...nextTasks] })
+  setRangeState({ ...structuredClone(state), tasks: [...initialTasks, ...nextTasks] })
   vi.mocked(api.updateTask).mockResolvedValueOnce({ ...initialTasks[0]!, date: nextDate, sortOrder: 91 })
   const wrapper = mount(App, { attachTo: document.body })
   await flushPromises()
@@ -202,7 +215,7 @@ it.each([true, false])('cross-day drops append against all projects (visible act
 
 it('keeps the native virtual source mounted while scrolling and releases it after cancellation', async () => {
   const tasks = Array.from({ length: 65 }, (_, index) => task(`Task ${index}`, index))
-  vi.mocked(api.getState).mockResolvedValue({ ...structuredClone(state), tasks })
+  setRangeState({ ...structuredClone(state), tasks })
   const wrapper = mount(App, { attachTo: document.body })
   await flushPromises()
   const column = wrapper.get('.day-column.today')

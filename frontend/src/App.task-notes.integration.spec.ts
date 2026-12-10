@@ -7,10 +7,18 @@ import { api } from './api'
 import type { State, Task } from './types'
 
 enableAutoUnmount(afterEach)
+const { mockGetBootstrap, mockGetTaskRange } = vi.hoisted(() => ({
+  mockGetBootstrap: vi.fn(),
+  mockGetTaskRange: vi.fn(),
+}))
+
 vi.mock('./api', async importOriginal => {
   const actual = await importOriginal<typeof import('./api')>()
   return { ...actual, api: { ...actual.api,
     authStatus: vi.fn().mockResolvedValue({ authenticated: true, setupRequired: false }),
+    getBootstrap: mockGetBootstrap,
+    getTaskRange: mockGetTaskRange,
+    getTaskCounts: vi.fn().mockResolvedValue({ projectTaskCounts: {}, totalTaskCount: 1, projectActiveTaskCounts: {}, totalActiveTaskCount: 1 }),
     getState: vi.fn(), createTask: vi.fn(), updateTask: vi.fn(), changeTaskStatus: vi.fn(), deleteTask: vi.fn(),
   } }
 })
@@ -37,11 +45,16 @@ async function choose(wrapper: ReturnType<typeof mount>, name: string) {
   await flushPromises()
 }
 
+function setRangeState(next: State): void {
+  mockGetBootstrap.mockResolvedValue({ ...structuredClone(next), projectTaskCounts: {}, totalTaskCount: next.tasks.length, projectActiveTaskCounts: {}, totalActiveTaskCount: next.tasks.filter(task => task.status !== 'cancelled').length })
+  mockGetTaskRange.mockResolvedValue({ start: '2026-05-09', end: '2026-05-15', tasks: structuredClone(next.tasks) })
+}
+
 beforeEach(() => {
   vi.useFakeTimers({ toFake: ['Date'] })
   vi.setSystemTime(new Date('2026-05-13T12:00:00Z'))
   vi.clearAllMocks()
-  vi.mocked(api.getState).mockResolvedValue(structuredClone(state))
+  setRangeState(state)
 })
 
 describe('App task notes and lifecycle reasons', () => {
@@ -94,10 +107,7 @@ describe('App task notes and lifecycle reasons', () => {
       status: 'cancelled',
       notes: 'Original notes\nCancel reason: Duplicate',
     }
-    vi.mocked(api.getState).mockResolvedValue({
-      ...structuredClone(state),
-      tasks: [cancelledTask],
-    })
+    setRangeState({ ...structuredClone(state), tasks: [cancelledTask] })
     vi.mocked(api.deleteTask).mockResolvedValue({ success: true })
 
     const wrapper = await render()

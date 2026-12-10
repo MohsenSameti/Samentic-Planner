@@ -1,7 +1,13 @@
 import { Router, type Router as ExpressRouter } from 'express';
 import { DbStore, store as defaultStore } from './db/store.js';
 import { ApiError } from './middleware.js';
+import { RecurringTaskDateError, type EnableRecurrenceResponse } from './recurrence-mutations.js';
 import {
+  RecurrenceSourceIntentSchema,
+  EnableRecurrenceSchema,
+  EditRecurrenceSchema,
+  DeleteRecurrenceSchema,
+  StopRecurrenceSchema,
   CreateProjectSchema,
   UpdateProjectSchema,
   CreateTaskSchema,
@@ -14,6 +20,7 @@ import {
   WeekNoteSchema,
   SettingsSchema,
   IdParamSchema,
+  TaskDateRangeQuerySchema,
 } from './validation.js';
 
 /**
@@ -92,8 +99,22 @@ export function createRouter(store: DbStore): ExpressRouter {
 
   // --- Tasks -------------------------------------------------------------
 
-  router.get('/tasks', (_req, res) => {
-    res.json(store.getTasks());
+  router.get('/tasks', (req, res, next) => {
+    try {
+      if (Object.keys(req.query).length === 0) {
+        res.json(store.getTasks());
+        return;
+      }
+      const range = TaskDateRangeQuerySchema.parse(req.query);
+      const tasks = store.getTasksInRange(range);
+      res.json({ ...range, tasks, taskCounts: store.getTaskCounts() });
+    } catch (err) {
+      next(err);
+    }
+  });
+
+  router.get('/task-counts', (_req, res) => {
+    res.json(store.getTaskCounts());
   });
 
   router.post('/tasks', (req, res, next) => {
@@ -113,11 +134,78 @@ export function createRouter(store: DbStore): ExpressRouter {
     }
   });
 
+  for (const enable of [false, true]) {
+    router.post(`/recurrence-sources/:id${enable ? '/enable' : ''}`, (req, res, next) => {
+      try {
+        const { id } = IdParamSchema.parse(req.params);
+        const task = store.saveRecurrenceSource(id, RecurrenceSourceIntentSchema.parse(req.body), enable);
+        if (task === 'conflict') throw new ApiError('Recurrence source operation conflicts with its original intent', 409);
+        if (task === 'deleted') throw new ApiError('Recurrence source was deleted', 410);
+        if (task === 'missing') throw new ApiError('Recurrence source operation not found', 404);
+        const taskCounts = store.getTaskCounts();
+        if (!enable) { res.json({ task, taskCounts }); return; }
+        res.json({ ...task, taskCounts, invalidation: { seriesId: task.recurrence!.seriesId, from: task.date } });
+      } catch (err) { next(err); }
+    });
+  }
+
+  router.post('/tasks/:id/recurrence', (req, res, next) => {
+    try {
+      const { id } = IdParamSchema.parse(req.params);
+      const input = EnableRecurrenceSchema.parse(req.body);
+      const task = store.enableRecurrence(id, input);
+      if (!task) throw new ApiError(`Task not found: ${id}`, 404);
+      if (task === 'conflict') throw new ApiError('Task is already recurring', 409);
+      const response: EnableRecurrenceResponse = {
+        ...task, taskCounts: store.getTaskCounts(),
+        invalidation: { seriesId: task.recurrence!.seriesId, from: task.date },
+      };
+      res.json(response);
+    } catch (err) { next(err); }
+  });
+
+  router.put('/tasks/:id/recurrence', (req, res, next) => {
+    try {
+      const { id } = IdParamSchema.parse(req.params);
+      const result = store.editRecurrence(id, EditRecurrenceSchema.parse(req.body));
+      if (!result) throw new ApiError(`Task not found: ${id}`, 404);
+      if (result === 'not-recurring') throw new ApiError('Task is not recurring', 409);
+      res.json(result);
+    } catch (err) { next(err); }
+  });
+
+  router.delete('/tasks/:id/recurrence', (req, res, next) => {
+    try {
+      const { id } = IdParamSchema.parse(req.params);
+      const result = store.deleteRecurrence(id, DeleteRecurrenceSchema.parse(req.body));
+      if (!result) throw new ApiError(`Task not found: ${id}`, 404);
+      if (result === 'not-recurring') throw new ApiError('Task is not recurring', 409);
+      res.json(result);
+    } catch (err) { next(err); }
+  });
+
+  router.post('/tasks/:id/recurrence/stop', (req, res, next) => {
+    try {
+      const { id } = IdParamSchema.parse(req.params);
+      StopRecurrenceSchema.parse(req.body);
+      const result = store.stopRecurrence(id);
+      if (!result) throw new ApiError(`Task not found: ${id}`, 404);
+      if (result === 'not-recurring') throw new ApiError('Task is not recurring', 409);
+      res.json(result);
+    } catch (err) { next(err); }
+  });
+
   router.put('/tasks/:id', (req, res, next) => {
     try {
       const { id } = IdParamSchema.parse(req.params);
       const updates = UpdateTaskSchema.parse(req.body);
-      const task = store.updateTask(id, updates);
+      // Store validation also covers direct callers; expose a stable HTTP conflict.
+      let task: ReturnType<DbStore['updateTask']>;
+      try { task = store.updateTask(id, updates); }
+      catch (err) {
+        if (err instanceof RecurringTaskDateError) throw new ApiError(err.message, 409);
+        throw err;
+      }
       if (!task) {
         throw new ApiError(`Task not found: ${id}`, 404);
       }
@@ -262,6 +350,10 @@ export function createRouter(store: DbStore): ExpressRouter {
   });
 
   // --- Full State --------------------------------------------------------
+
+  router.get('/bootstrap', (_req, res) => {
+    res.json(store.getBootstrap());
+  });
 
   router.get('/state', (_req, res) => {
     res.json(store.getState());

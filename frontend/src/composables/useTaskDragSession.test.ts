@@ -243,3 +243,14 @@ describe('useTaskDragSession', () => {
     },
   )
 })
+
+it('rejects recurring cross-day destinations but retains same-day active ordering', () => {
+  const { session, target } = harness()
+  const recurring = { ...active, recurrence: { seriesId: 's', scheduledDate: active.date, rule: { kind: 'daily' as const } } }
+  session.start(recurring)
+  session.over(target, 270)
+  expect(session.destination.value?.date).toBe(active.date)
+  session.over({ ...target, date: '2026-12-02' }, 270)
+  expect(session.destination.value).toBeNull()
+  expect(session.takeDrop()).toBeNull()
+})

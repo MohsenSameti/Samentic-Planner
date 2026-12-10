@@ -1028,3 +1028,19 @@ describe('TaskCard', () => {
 
 
 
+
+describe('recurring card affordances', () => {
+  it.each(['active', 'completed', 'skipped', 'cancelled'] as const)('announces recurrence for %s cards', status => {
+    const wrapper = mount(TaskCard, { props: { task: { ...baseTask, status, recurrence: { seriesId: 's', scheduledDate: baseTask.date, rule: { kind: 'daily' } } }, project: null } })
+    expect(wrapper.find('[role="img"][aria-label="Recurring task"]').exists()).toBe(true)
+    wrapper.unmount()
+  })
+  it('hides Move while preserving same-day priority for recurring active cards', async () => {
+    const task: Task = { ...baseTask, recurrence: { seriesId: 's', scheduledDate: baseTask.date, rule: { kind: 'daily' } } }
+    const wrapper = mount(TaskCard, { props: { task, project: null, visibleActiveTasks: [task, { ...baseTask, id: 'other' }] } })
+    await wrapper.get('.task-menu-btn').trigger('click')
+    expect(document.body.textContent).not.toContain('Move to...')
+    expect(document.body.textContent).toContain('Move down')
+    wrapper.unmount()
+  })
+})
