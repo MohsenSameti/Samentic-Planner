@@ -7,6 +7,7 @@ export interface Project {
 }
 
 export interface Task {
+  recurrence?: RecurrenceOccurrence;
   id: string
   projectId: string
   title: string
@@ -97,6 +98,25 @@ export interface Settings {
   calendar: Calendar
 }
 
+export interface TaskDateRange {
+  start: string
+  end: string
+}
+
+export interface TaskRangeResponse extends TaskDateRange {
+  /** Authoritative counts after this read materializes occurrences. */
+  taskCounts?: TaskCounts;
+  tasks: Task[]
+}
+
+export interface TaskCounts {
+  projectTaskCounts: Record<string, number>
+  totalTaskCount: number
+  /** Sidebar compatibility: active, completed and skipped; cancelled excluded. */
+  projectActiveTaskCounts: Record<string, number>
+  totalActiveTaskCount: number
+}
+
 export interface State {
   projects: Project[]
   tasks: Task[]
@@ -106,6 +126,8 @@ export interface State {
   weekNotes: WeekNote[]
   settings: Settings
 }
+
+export interface Bootstrap extends Omit<State, 'tasks'>, TaskCounts {}
 
 // Auth types
 export interface AuthStatus {
@@ -122,4 +144,101 @@ export interface AuthStatus {
 export interface AuthChangePasswordRequest {
   currentPassword: string
   newPassword: string
+}
+
+export type RecurrenceRule =
+  | { kind: 'daily' }
+  | { kind: 'weekdays' }
+  | { kind: 'weekly'; weekday: WeekStartDay }
+  | { kind: 'monthly'; day: number };
+
+export interface EnableRecurrence {
+  rule: RecurrenceRule;
+  /** Client-local Gregorian date, never derived from the server clock. */
+  localEnableDate: string;
+}
+
+export interface RecurrenceOccurrence {
+  seriesId: string;
+  scheduledDate: string;
+  rule: RecurrenceRule;
+  /** At a changeover anchor, the configured schedule beginning the next date. */
+  followingRule?: RecurrenceRule;
+}
+
+export interface RecurrenceSeries {
+  id: string;
+  effectiveFrom: string;
+  /** Inclusive final scheduled date; null means the series is ongoing. */
+  endsOn: string | null;
+  createdAt: number;
+}
+
+/** Half-open content/schedule interval; a changeover splits this interval. */
+export interface RecurrenceInterval {
+  id: string;
+  seriesId: string;
+  startsOn: string;
+  endsBefore: string | null;
+  rule: RecurrenceRule;
+  title: string;
+  description: string;
+  projectId: string;
+}
+
+export interface RecurrenceException {
+  seriesId: string;
+  scheduledDate: string;
+}
+
+export type RecurrenceTaskChanges = Partial<Pick<Task,
+  'title' | 'description' | 'projectId' | 'status' | 'notes' | 'sortOrder'
+>>;
+
+export type EditRecurrence =
+  | { scope: 'occurrence'; changes: RecurrenceTaskChanges }
+  | { scope: 'future'; changes: RecurrenceTaskChanges; rule?: RecurrenceRule };
+
+export interface DeleteRecurrence {
+  scope: 'occurrence' | 'future';
+}
+
+/** Invalidate cached ranges overlapping this inclusive span; omitted through is unbounded. */
+export interface RecurrenceInvalidation {
+  seriesId: string;
+  from: string;
+  through?: string;
+}
+
+export interface RecurrenceMutationResponse {
+  task: Task | null;
+  invalidation: RecurrenceInvalidation;
+  taskCounts: TaskCounts;
+}
+
+export interface EnableRecurrenceResponse extends Task {
+  invalidation: RecurrenceInvalidation;
+  taskCounts: TaskCounts;
+}
+
+/** Immutable creation intent, retained with its operation ID until acknowledged. */
+export interface RecurrenceSourceIntent {
+  task: Pick<Task, 'title' | 'description' | 'projectId' | 'date' | 'notes'>;
+  recurrence: EnableRecurrence;
+}
+export interface RecurrenceSourceResponse {
+  task: Task;
+  taskCounts: TaskCounts;
+}
+
+/** Task editor output; recurrence scheduling never changes an occurrence date. */
+export interface TaskEditorPayload {
+  id?: string
+  title: string
+  description: string
+  notes: string
+  projectId: string
+  date: string
+  scope?: 'occurrence' | 'future'
+  rule?: RecurrenceRule
 }

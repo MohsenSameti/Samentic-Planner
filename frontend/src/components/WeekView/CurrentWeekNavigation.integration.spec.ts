@@ -9,34 +9,27 @@ import { nextTick } from 'vue'
 import App from '../../App.vue'
 import WeekNavigation from '../WeekNavigation.vue'
 
-const { mockAuthStatus, mockGetState } = vi.hoisted(() => ({
+const { mockAuthStatus, mockGetBootstrap } = vi.hoisted(() => ({
   mockAuthStatus: vi.fn().mockResolvedValue({
     authenticated: true,
     setupRequired: false,
   }),
-  mockGetState: vi.fn().mockResolvedValue({
-    projects: [
-      { id: 'p1', name: 'General', color: '#E74C3C', createdAt: 1000, updatedAt: 1000 },
-    ],
-    tasks: [],
-    properties: [],
-    propertyValues: [],
-    dayNotes: [],
-    weekNotes: [],
-    settings: { weekStart: 1, calendar: 'gregorian' },
-  }),
+  mockGetBootstrap: vi.fn(),
 }))
 
 vi.mock('../../api.js', () => ({
   api: {
     authStatus: (...args: unknown[]) => mockAuthStatus(...args),
-    getState: (...args: unknown[]) => mockGetState(...args),
+    getBootstrap: (...args: unknown[]) => mockGetBootstrap(...args),
+    getTaskRange: vi.fn().mockResolvedValue({ start: '2024-01-01', end: '2024-01-07', tasks: [] }),
+    getTaskCounts: vi.fn().mockResolvedValue({ totalTaskCount: 0, projectTaskCounts: {}, projectActiveTaskCounts: {}, totalActiveTaskCount: 0 }),
     updateSettings: vi.fn().mockResolvedValue({}),
     createProject: vi.fn(),
     login: vi.fn(),
     logout: vi.fn(),
     setup: vi.fn(),
   },
+  resetApiSession: vi.fn(),
   apiError: { value: null },
   successMessage: { value: null },
   isLoading: { value: false },
@@ -49,16 +42,19 @@ describe('Current-week navigation emphasis (Task 4.4)', () => {
     vi.useFakeTimers({ toFake: ['Date'] })
     vi.setSystemTime(new Date('2024-01-01T12:00:00Z'))
     mockAuthStatus.mockResolvedValue({ authenticated: true, setupRequired: false })
-    mockGetState.mockResolvedValue({
+    mockGetBootstrap.mockResolvedValue({
       projects: [
         { id: 'p1', name: 'General', color: '#E74C3C', createdAt: 1000, updatedAt: 1000 },
       ],
-      tasks: [],
       properties: [],
       propertyValues: [],
       dayNotes: [],
       weekNotes: [],
       settings: { weekStart: 1, calendar: 'gregorian' },
+      projectTaskCounts: {},
+      totalTaskCount: 0,
+      projectActiveTaskCounts: {},
+      totalActiveTaskCount: 0,
     })
   })
 

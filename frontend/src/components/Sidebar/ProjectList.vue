@@ -6,9 +6,9 @@ defineProps<{
   projects: Project[]
   selectedProject: string
   /** Map of `projectId → active task count` (cancelled excluded). */
-  taskCounts: Record<string, number>
+  taskCounts: Record<string, number> | null
   /** Total active tasks across all projects; shown next to "All Tasks". */
-  totalActiveTasks: number
+  totalActiveTasks: number | null
 }>()
 
 const { t } = useI18n()
@@ -33,7 +33,7 @@ const emit = defineEmits<{
     >
       <div class="project-dot" style="background: var(--text-secondary)"></div>
       <span class="project-name">{{ t('All Tasks') }}</span>
-      <span class="project-count">{{ totalActiveTasks }}</span>
+      <span v-if="totalActiveTasks !== null" class="project-count">{{ totalActiveTasks }}</span>
     </div>
     <div
       v-for="project in projects"
@@ -48,7 +48,7 @@ const emit = defineEmits<{
     >
       <div class="project-dot" :style="{ background: project.color }"></div>
       <span class="project-name">{{ project.name }}</span>
-      <span class="project-count">{{ taskCounts[project.id] ?? 0 }}</span>
+      <span v-if="taskCounts !== null" class="project-count">{{ taskCounts[project.id] ?? 0 }}</span>
       <button
         type="button"
         class="project-edit-btn"

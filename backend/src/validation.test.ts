@@ -18,7 +18,37 @@ import {
   WeekNoteSchema,
   SettingsSchema,
   IdParamSchema,
+  TaskDateRangeQuerySchema,
 } from './validation.js'
+
+
+describe('TaskDateRangeQuerySchema', () => {
+  it.each([
+    ['not-a-date', '2024-03-03', 'malformed start'],
+    ['', '2024-03-03', 'empty start'],
+    ['2024-13-01', '2024-03-03', 'out-of-range start month'],
+    ['2024-02-26', 'not-a-date', 'malformed end'],
+    ['2024-02-26', '', 'empty end'],
+    ['2024-02-26', '2024-13-03', 'out-of-range end month'],
+  ])('rejects %s / %s (%s) without throwing', (start, end) => {
+    expect(TaskDateRangeQuerySchema.safeParse({ start, end }).success).toBe(false)
+  })
+
+  it.each([
+    ['2024-02-26', '2024-03-03', 'leap-day week'],
+    ['2024-12-29', '2025-01-04', 'year boundary'],
+    ['9999-12-25', '9999-12-31', 'last representable ISO week'],
+  ])('accepts %s through %s (%s)', (start, end) => {
+    expect(TaskDateRangeQuerySchema.parse({ start, end })).toEqual({ start, end })
+  })
+
+  it('rejects a seven-day range that would end beyond the four-digit ISO year range', () => {
+    expect(TaskDateRangeQuerySchema.safeParse({
+      start: '9999-12-26',
+      end: '9999-12-31',
+    }).success).toBe(false)
+  })
+})
 
 describe('Project schemas', () => {
   describe('CreateProjectSchema', () => {

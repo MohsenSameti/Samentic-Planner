@@ -284,6 +284,7 @@ function handleEdit(): void {
 }
 
 function handleMove(): void {
+  if (props.task.recurrence) return
   actions?.moveTask(props.task)
   closeMenu()
 }
@@ -381,6 +382,7 @@ function handleToggleStatus(): void {
         @keydown.enter.prevent="handleEdit"
         @keydown.space.prevent="handleEdit"
       >
+        <span v-if="task.recurrence" class="repeat-indicator" role="img" :aria-label="t('Recurring task')" :title="t('Recurring task')">↻</span>
         <div class="task-title">{{ task.title }}</div>
         <div v-if="task.description" class="task-description">{{ task.description }}</div>
         <div v-if="project" class="task-project">
@@ -499,6 +501,7 @@ function handleToggleStatus(): void {
                 type="button"
                 class="task-menu-item"
                 role="menuitem"
+                v-if="!task.recurrence"
                 @click="handleMove"
               >
                 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
@@ -572,6 +575,7 @@ function handleToggleStatus(): void {
 </template>
 
 <style scoped>
+.repeat-indicator { float: inline-end; color: var(--text-secondary); font-size: 1rem; margin-inline-start: var(--space-1); }
 .task-card {
   background: var(--bg);
   border-radius: 6px;

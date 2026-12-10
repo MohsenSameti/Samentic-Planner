@@ -56,7 +56,25 @@ test('lifecycle reasons preserve notes, dismiss safely, and keep failed drafts f
   await dialog.getByRole('button', { name: 'Skip task', exact: true }).click()
   await expect(dialog.getByRole('alert')).toContainText('Could not save')
   await expect(reason).toHaveValue('Waiting for review\nCustom context')
-  await expect(card).not.toHaveClass(/skipped/)
+  await expect(page.getByRole('button', { name: /Show cancelled tasks \(1\)/ })).toBeVisible()
+  expect(await savedTask()).toMatchObject({ status: 'cancelled', notes: `${notes}\nNewer progress` })
+  // Recovery refreshes the cancelled row into its collapsed tray. Inspect it in
+  // another real page so opening that tray cannot dismiss the retry dialog.
+  const observer = await page.context().newPage()
+  try {
+    await observer.clock.setFixedTime(new Date('2026-05-13T12:00:00Z'))
+    await observer.goto(page.url())
+    await observer.locator('.day-column.today .day-header-text').click()
+    await observer.getByRole('button', { name: /Show cancelled tasks \(1\)/ }).click()
+    const cancelledCard = observer.locator('.cancelled-tray .task-card').filter({ hasText: task.title })
+    await expect(cancelledCard).toBeVisible()
+    await expect(cancelledCard).not.toHaveClass(/skipped/)
+    await expect(cancelledCard).toHaveClass(/cancelled/)
+  } finally {
+    await observer.close()
+  }
+  await expect(dialog).toBeVisible()
+  await expect(reason).toHaveValue('Waiting for review\nCustom context')
   expect((await page.request.put(`/api/tasks/${task.id}`, { data: { status: 'active' } })).ok()).toBe(true)
   const [saved] = await Promise.all([
     page.waitForResponse(response => response.url().endsWith(`/api/tasks/${task.id}/status`) && response.request().method() === 'PUT'),

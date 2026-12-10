@@ -15,7 +15,11 @@
  * (callers still call it on SIGINT/SIGTERM; it just doesn't
  * need to do anything).
  */
-import { and, eq } from 'drizzle-orm';
+import { randomUUID } from 'node:crypto';
+import { nextIsoDate, recurrenceMatchesDate } from '../recurrence.js';
+import { DeleteRecurrenceSchema, EditRecurrenceSchema, EnableRecurrenceSchema, RecurrenceSourceIntentSchema, TaskDateRangeQuerySchema } from '../validation.js';
+import { RecurringTaskDateError, type DeleteRecurrence, type EditRecurrence, type RecurrenceMutationResponse } from '../recurrence-mutations.js';
+import { and, count, eq, gt, gte, lte } from 'drizzle-orm';
 import type { Database as BetterSqliteDatabase } from 'better-sqlite3';
 import {
   getDb,
@@ -25,6 +29,11 @@ import {
 } from './client.js';
 import { runMigrations } from './migrate.js';
 import {
+  recurrenceSourceReceipts,
+  recurrenceSeries,
+  recurrenceIntervals,
+  recurrenceExceptions,
+  type TaskRow,
   dayNotes,
   properties,
   projects,
@@ -34,6 +43,9 @@ import {
   weekNotes,
 } from './schema.js';
 import type {
+  RecurrenceSourceIntent,
+  EnableRecurrence,
+  Bootstrap,
   DayNote,
   Project,
   Property,
@@ -41,6 +53,8 @@ import type {
   Settings,
   State,
   Task,
+  TaskCounts,
+  TaskDateRange,
   WeekNote,
 } from '../types.js';
 
@@ -191,7 +205,254 @@ export class DbStore {
   }
 
   public getTasks(): Task[] {
-    return this.db.select().from(tasks).all() as Task[];
+    return this.db.select().from(tasks).all().map(row => this.mapTask(row));
+  }
+
+  private mapTask(row: TaskRow): Task {
+    const { seriesId, scheduledDate, ...task } = row;
+    if (!seriesId || !scheduledDate) return task;
+    const intervals = this.db.select().from(recurrenceIntervals)
+      .where(eq(recurrenceIntervals.seriesId, seriesId)).all()
+      .sort((left, right) => left.startsOn.localeCompare(right.startsOn));
+    // The original source may precede the generation boundary.
+    const interval = intervals.find(item => item.startsOn <= scheduledDate
+      && (item.endsBefore === null || scheduledDate < item.endsBefore)) ?? intervals[0];
+    if (!interval) throw new Error('Occurrence has no recurrence interval');
+    const following = intervals.find(item => item.startsOn === nextIsoDate(scheduledDate));
+    const followingRule = following && JSON.stringify(following.rule) !== JSON.stringify(interval.rule)
+      ? following.rule : undefined;
+    return { ...task, recurrence: {
+      seriesId, scheduledDate, rule: interval.rule,
+      ...(followingRule ? { followingRule } : {}),
+    } };
+  }
+
+  public getTasksInRange(range: TaskDateRange): Task[] {
+    TaskDateRangeQuerySchema.parse(range);
+    return this.db.transaction(() => {
+      const series = this.db.select().from(recurrenceSeries).all();
+      for (const item of series) {
+        const intervals = this.db.select().from(recurrenceIntervals)
+          .where(eq(recurrenceIntervals.seriesId, item.id)).all();
+        let date = range.start;
+        for (let index = 0; index < 7; index++, date = nextIsoDate(date)) {
+          if (date < item.effectiveFrom || (item.endsOn !== null && date > item.endsOn)) continue;
+          const interval = intervals.find(part => part.startsOn <= date
+            && (part.endsBefore === null || date < part.endsBefore));
+          if (!interval || !recurrenceMatchesDate(interval.rule, date)) continue;
+          const identity = and(eq(tasks.seriesId, item.id), eq(tasks.scheduledDate, date));
+          if (this.db.select({ id: tasks.id }).from(tasks).where(identity).get()) continue;
+          if (this.db.select().from(recurrenceExceptions).where(and(
+            eq(recurrenceExceptions.seriesId, item.id), eq(recurrenceExceptions.scheduledDate, date),
+          )).get()) continue;
+          const now = Date.now();
+          this.db.insert(tasks).values({
+            id: randomUUID(), seriesId: item.id, scheduledDate: date,
+            title: interval.title, description: interval.description, projectId: interval.projectId,
+            date, status: 'active', notes: '', sortOrder: this.nextActiveSortOrder(date),
+            createdAt: now, updatedAt: now,
+          }).run();
+        }
+      }
+      return this.db.select().from(tasks)
+        .where(and(gte(tasks.date, range.start), lte(tasks.date, range.end)))
+        .all().map(row => this.mapTask(row));
+    }, { behavior: 'immediate' });
+  }
+
+  /** Create/replay an owned source, or convert only the source bound to this receipt. */
+  public saveRecurrenceSource(operationId: string, input: RecurrenceSourceIntent, enable = false): Task | 'conflict' | 'deleted' | 'missing' {
+    const intent = RecurrenceSourceIntentSchema.parse(input);
+    const serialized = JSON.stringify(intent);
+    return this.db.transaction(() => {
+      let receipt = this.db.select().from(recurrenceSourceReceipts)
+        .where(eq(recurrenceSourceReceipts.operationId, operationId)).get();
+      if (!receipt) {
+        if (enable) return 'missing';
+        const now = Date.now();
+        const task = this.addTask({ ...intent.task, id: randomUUID(), status: 'active', sortOrder: 0, createdAt: now, updatedAt: now });
+        receipt = { operationId, taskId: task.id, intent: serialized, convertedSeriesId: null };
+        this.db.insert(recurrenceSourceReceipts).values(receipt).run();
+      }
+      if (receipt.intent !== serialized) return 'conflict';
+      const row = this.db.select().from(tasks).where(eq(tasks.id, receipt.taskId)).get();
+      if (!row) return 'deleted';
+      if (!enable) return this.mapTask(row);
+      if (receipt.convertedSeriesId) {
+        return row.seriesId === receipt.convertedSeriesId ? this.mapTask(row) : 'conflict';
+      }
+      if (row.seriesId) return 'conflict';
+      const converted = this.enableRecurrence(row.id, intent.recurrence);
+      if (!converted || converted === 'conflict') throw new Error('Source conversion failed');
+      this.db.update(recurrenceSourceReceipts).set({ convertedSeriesId: converted.recurrence!.seriesId })
+        .where(eq(recurrenceSourceReceipts.operationId, operationId)).run();
+      return converted;
+    }, { behavior: 'immediate' });
+  }
+
+  public enableRecurrence(id: string, input: EnableRecurrence): Task | null | 'conflict' {
+    const { rule, localEnableDate } = EnableRecurrenceSchema.parse(input);
+    return this.db.transaction(() => {
+      const source = this.db.select().from(tasks).where(eq(tasks.id, id)).get();
+      if (!source) return null;
+      if (source.seriesId) return 'conflict';
+      // Legacy generic writes accepted regex-only dates; conversion requires a real date.
+      EnableRecurrenceSchema.parse({ rule, localEnableDate: source.date });
+      const seriesId = randomUUID();
+      const effectiveFrom = source.date > localEnableDate ? source.date : localEnableDate;
+      this.db.insert(recurrenceSeries).values({ id: seriesId, effectiveFrom, endsOn: null, createdAt: Date.now() }).run();
+      this.db.insert(recurrenceIntervals).values({
+        id: randomUUID(), seriesId, startsOn: effectiveFrom, endsBefore: null, rule,
+        title: source.title, description: source.description, projectId: source.projectId,
+      }).run();
+      this.db.update(tasks).set({ seriesId, scheduledDate: source.date }).where(eq(tasks.id, id)).run();
+      return this.mapTask({ ...source, seriesId, scheduledDate: source.date });
+    }, { behavior: 'immediate' });
+  }
+
+  /** Scoped commands never return full history; callers invalidate the returned span
+   * and reload only visible/cached weeks. Counts describe the committed mutation.
+   */
+  public editRecurrence(id: string, input: EditRecurrence): RecurrenceMutationResponse | null | 'not-recurring' {
+    const command = EditRecurrenceSchema.parse(input);
+    return this.db.transaction(() => {
+      const source = this.db.select().from(tasks).where(eq(tasks.id, id)).get();
+      if (!source) return null;
+      if (!source.seriesId || !source.scheduledDate) return 'not-recurring';
+      const seriesId = source.seriesId;
+      const anchor = source.scheduledDate;
+      const rule = command.scope === 'future' ? command.rule : undefined;
+      const contentChanged = command.changes.title !== undefined
+        || command.changes.description !== undefined || command.changes.projectId !== undefined;
+      if (command.scope === 'future' && (contentChanged || rule)) {
+        // Explicit future content edits replace the full content of future overrides.
+        // Lifecycle/notes-only edits do not accidentally promote a local override.
+        const content = {
+          title: command.changes.title ?? source.title,
+          description: command.changes.description ?? source.description,
+          projectId: command.changes.projectId ?? source.projectId,
+        };
+        const intervals = this.db.select().from(recurrenceIntervals)
+          .where(eq(recurrenceIntervals.seriesId, seriesId)).all()
+          .sort((left, right) => left.startsOn.localeCompare(right.startsOn));
+        const anchorRule = this.mapTask(source).recurrence!.rule;
+        for (const interval of intervals) {
+          if (interval.endsBefore !== null && interval.endsBefore <= anchor) continue;
+          if (rule) {
+            if (interval.startsOn < anchor) {
+              this.db.update(recurrenceIntervals).set({ endsBefore: anchor }).where(eq(recurrenceIntervals.id, interval.id)).run();
+            } else {
+              this.db.delete(recurrenceIntervals).where(eq(recurrenceIntervals.id, interval.id)).run();
+            }
+          } else if (interval.startsOn < anchor) {
+            this.db.update(recurrenceIntervals).set({ endsBefore: anchor }).where(eq(recurrenceIntervals.id, interval.id)).run();
+            this.db.insert(recurrenceIntervals).values({ ...interval, ...content, id: randomUUID(), startsOn: anchor }).run();
+          } else {
+            this.db.update(recurrenceIntervals).set(content).where(eq(recurrenceIntervals.id, interval.id)).run();
+          }
+        }
+        if (rule) {
+          // An anchor is an occurrence even when it does not match the new rule.
+          // The rule interval starts on the following date; effectiveFrom and
+          // existing endsOn still constrain all lazy generation.
+          this.db.insert(recurrenceIntervals).values({
+            id: randomUUID(), seriesId, startsOn: anchor, endsBefore: nextIsoDate(anchor),
+            rule: anchorRule, ...content,
+          }).run();
+          this.db.insert(recurrenceIntervals).values({
+            id: randomUUID(), seriesId, startsOn: nextIsoDate(anchor), endsBefore: null,
+            rule, ...content,
+          }).run();
+        }
+        const futureRows = this.db.select().from(tasks)
+          .where(and(eq(tasks.seriesId, seriesId), gte(tasks.scheduledDate, anchor))).all();
+        for (const row of futureRows) {
+          if (rule && row.scheduledDate! > anchor && !recurrenceMatchesDate(rule, row.scheduledDate!)) {
+            // Schedule exclusions are not explicit user deletions/tombstones.
+            this.db.delete(tasks).where(eq(tasks.id, row.id)).run();
+          } else {
+            this.db.update(tasks).set({ ...content, updatedAt: Date.now() }).where(eq(tasks.id, row.id)).run();
+          }
+        }
+      }
+      const task = this.updateTask(id, { ...command.changes, updatedAt: Date.now() });
+      return {
+        task, taskCounts: this.getTaskCounts(),
+        invalidation: { seriesId, from: anchor, ...(command.scope === 'occurrence' ? { through: anchor } : {}) },
+      };
+    }, { behavior: 'immediate' });
+  }
+
+  public deleteRecurrence(id: string, input: DeleteRecurrence): RecurrenceMutationResponse | null | 'not-recurring' {
+    const { scope } = DeleteRecurrenceSchema.parse(input);
+    return this.db.transaction(() => {
+      const source = this.db.select().from(tasks).where(eq(tasks.id, id)).get();
+      if (!source) return null;
+      if (!source.seriesId || !source.scheduledDate) return 'not-recurring';
+      if (scope === 'occurrence') {
+        this.deleteTask(id);
+      } else {
+        this.endRecurrence(source.seriesId, source.scheduledDate, false);
+      }
+      return {
+        task: null, taskCounts: this.getTaskCounts(),
+        invalidation: { seriesId: source.seriesId, from: source.scheduledDate, ...(scope === 'occurrence' ? { through: source.scheduledDate } : {}) },
+      };
+    }, { behavior: 'immediate' });
+  }
+
+  public stopRecurrence(id: string): RecurrenceMutationResponse | null | 'not-recurring' {
+    return this.db.transaction(() => {
+      const source = this.db.select().from(tasks).where(eq(tasks.id, id)).get();
+      if (!source) return null;
+      if (!source.seriesId || !source.scheduledDate) return 'not-recurring';
+      this.endRecurrence(source.seriesId, source.scheduledDate, true);
+      return {
+        task: this.mapTask(source), taskCounts: this.getTaskCounts(),
+        invalidation: { seriesId: source.seriesId, from: nextIsoDate(source.scheduledDate) },
+      };
+    }, { behavior: 'immediate' });
+  }
+
+  private endRecurrence(seriesId: string, anchor: string, keepAnchor: boolean): void {
+    const series = this.db.select().from(recurrenceSeries).where(eq(recurrenceSeries.id, seriesId)).get();
+    if (!series) throw new Error('Occurrence has no series');
+    const previous = new Date(`${anchor}T00:00:00.000Z`);
+    previous.setUTCDate(previous.getUTCDate() - 1);
+    const boundary = keepAnchor ? anchor : previous.toISOString().slice(0, 10);
+    // Repeated or earlier commands may shorten, but can never reopen a series.
+    const endsOn = series.endsOn !== null && series.endsOn < boundary ? series.endsOn : boundary;
+    this.db.update(recurrenceSeries).set({ endsOn }).where(eq(recurrenceSeries.id, seriesId)).run();
+    this.db.delete(tasks).where(and(eq(tasks.seriesId, seriesId),
+      keepAnchor ? gt(tasks.scheduledDate, anchor) : gte(tasks.scheduledDate, anchor),
+    )).run();
+  }
+
+  public getTaskCounts(): TaskCounts {
+    const projectTaskCounts: Record<string, number> = Object.fromEntries(
+      this.getProjects().map((project) => [project.id, 0]),
+    );
+    const projectActiveTaskCounts = { ...projectTaskCounts };
+    const groupedCounts = this.db
+      .select({ projectId: tasks.projectId, status: tasks.status, taskCount: count() })
+      .from(tasks)
+      .groupBy(tasks.projectId, tasks.status)
+      .all();
+    let totalTaskCount = 0;
+    let totalActiveTaskCount = 0;
+    for (const row of groupedCounts) {
+      totalTaskCount += row.taskCount;
+      if (Object.hasOwn(projectTaskCounts, row.projectId)) {
+        projectTaskCounts[row.projectId] = (projectTaskCounts[row.projectId] ?? 0) + row.taskCount;
+      }
+      if (row.status !== 'cancelled') {
+        totalActiveTaskCount += row.taskCount;
+        if (Object.hasOwn(projectActiveTaskCounts, row.projectId)) {
+          projectActiveTaskCounts[row.projectId] = (projectActiveTaskCounts[row.projectId] ?? 0) + row.taskCount;
+        }
+      }
+    }
+    return { projectTaskCounts, totalTaskCount, projectActiveTaskCounts, totalActiveTaskCount };
   }
 
   public getProperties(): Property[] {
@@ -228,6 +489,18 @@ export class DbStore {
       dayNotes: this.getDayNotes(),
       weekNotes: this.getWeekNotes(),
       settings: this.getSettings(),
+    };
+  }
+
+  public getBootstrap(): Bootstrap {
+    return {
+      projects: this.getProjects(),
+      properties: this.getProperties(),
+      propertyValues: this.getPropertyValues(),
+      dayNotes: this.getDayNotes(),
+      weekNotes: this.getWeekNotes(),
+      settings: this.getSettings(),
+      ...this.getTaskCounts(),
     };
   }
 
@@ -300,16 +573,12 @@ export class DbStore {
   }
 
   public deleteProject(id: string): boolean {
-    // Detach tasks first (set `project_id = ''`), matching the
-    // pre-refactor `JsonStore` behavior. Tasks pointing at
-    // non-existent projects are not touched by the cascade.
-    this.db
-      .update(tasks)
-      .set({ projectId: '' })
-      .where(eq(tasks.projectId, id))
-      .run();
-    const result = this.db.delete(projects).where(eq(projects.id, id)).run();
-    return result.changes > 0;
+    return this.db.transaction(() => {
+      this.db.update(tasks).set({ projectId: '' }).where(eq(tasks.projectId, id)).run();
+      this.db.update(recurrenceIntervals).set({ projectId: '' })
+        .where(eq(recurrenceIntervals.projectId, id)).run();
+      return this.db.delete(projects).where(eq(projects.id, id)).run().changes > 0;
+    }, { behavior: 'immediate' });
   }
 
   // --- Tasks -----------------------------------------------------------
@@ -341,12 +610,18 @@ export class DbStore {
   }
 
   public addTask(task: Task): Task {
-    let savedTask = task;
+    const ordinaryTask: Task = {
+      id: task.id, projectId: task.projectId, title: task.title,
+      description: task.description, date: task.date, status: task.status,
+      notes: task.notes, sortOrder: task.sortOrder,
+      createdAt: task.createdAt, updatedAt: task.updatedAt,
+    };
+    let savedTask: Task = ordinaryTask;
     this.db.transaction(() => {
       const sortOrder = task.status === 'active'
         ? this.nextActiveSortOrder(task.date)
         : task.sortOrder;
-      savedTask = { ...task, sortOrder };
+      savedTask = { ...ordinaryTask, sortOrder };
       this.db.insert(tasks).values(savedTask).run();
     });
     return savedTask;
@@ -361,16 +636,23 @@ export class DbStore {
       .all()[0];
     if (!existing) return null;
     const mergedDate = data.date ?? existing.date;
+    if (existing.seriesId && mergedDate !== existing.date) throw new RecurringTaskDateError();
     const mergedStatus = data.status ?? existing.status;
     const needsActivePlacement = mergedStatus === 'active'
       && (existing.status !== 'active' || mergedDate !== existing.date);
     const sortOrder = needsActivePlacement
       ? this.nextActiveSortOrder(mergedDate, existing.id)
       : data.sortOrder ?? existing.sortOrder;
-    const merged = { ...existing, ...data, sortOrder, id: existing.id };
+    const { recurrence: _recurrence, ...updates } = data;
+    const merged = {
+      ...existing, ...updates, sortOrder, id: existing.id,
+      // Linkage is owned exclusively by recurrence commands, even for callers
+      // whose structurally assignable objects carry extra storage fields.
+      seriesId: existing.seriesId, scheduledDate: existing.scheduledDate,
+    };
     this.db.update(tasks).set(merged).where(eq(tasks.id, id)).run();
     this.appliedTaskStatusChanges.delete(id);
-    return merged;
+    return this.mapTask(merged);
   }
 
   public changeTaskStatus(
@@ -390,7 +672,7 @@ export class DbStore {
         const applied = this.appliedTaskStatusChanges.get(id);
         const isRetry = applied?.status === status && applied.reason === reason
           && applied.notes === existing.notes && applied.updatedAt === existing.updatedAt;
-        return !entry || isRetry ? existing as Task : 'conflict';
+        return !entry || isRetry ? this.mapTask(existing) : 'conflict';
       }
       if (existing.status === 'cancelled' || existing.status === 'skipped') return 'conflict';
       const notes = entry
@@ -409,9 +691,17 @@ export class DbStore {
   }
 
   public deleteTask(id: string): boolean {
-    const result = this.db.delete(tasks).where(eq(tasks.id, id)).run();
+    const removed = this.db.transaction(() => {
+      const task = this.db.select().from(tasks).where(eq(tasks.id, id)).get();
+      if (!task) return false;
+      if (task.seriesId && task.scheduledDate) {
+        this.db.insert(recurrenceExceptions).values({ seriesId: task.seriesId, scheduledDate: task.scheduledDate })
+          .onConflictDoNothing().run();
+      }
+      return this.db.delete(tasks).where(eq(tasks.id, id)).run().changes > 0;
+    }, { behavior: 'immediate' });
     this.appliedTaskStatusChanges.delete(id);
-    return result.changes > 0;
+    return removed;
   }
 
   // --- Properties ------------------------------------------------------

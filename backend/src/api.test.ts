@@ -142,6 +142,117 @@ describe('API: tasks', () => {
     notes: '',
   }
 
+  it('GET /api/tasks filters an inclusive seven-day range while preserving the unbounded legacy read', async () => {
+    const dates = ['2024-02-25', '2024-02-26', '2024-03-03', '2024-03-04']
+    const created = await Promise.all(dates.map(date =>
+      request(app).post('/api/tasks').send({ ...validTask, date }),
+    ))
+
+    const range = await request(app).get('/api/tasks?start=2024-02-26&end=2024-03-03')
+    expect(range.status).toBe(200)
+    expect(range.body.start).toBe('2024-02-26')
+    expect(range.body.end).toBe('2024-03-03')
+    expect(range.body.tasks.map((task: { id: string }) => task.id)).toEqual([
+      created[1]?.body.id,
+      created[2]?.body.id,
+    ])
+
+    const legacy = await request(app).get('/api/tasks')
+    expect(legacy.body).toHaveLength(4)
+  })
+
+  it.each([
+    ['/api/tasks?start=2024-02-26', 'missing end'],
+    ['/api/tasks?end=2024-03-03', 'missing start'],
+    ['/api/tasks?start=2024-02-30&end=2024-03-07', 'impossible ISO date'],
+    ['/api/tasks?start=2024-02-26&end=2024-03-04', 'eight-day range'],
+    ['/api/tasks?start=2024-02-26&start=2024-02-27&end=2024-03-03', 'repeated parameter'],
+    ['/api/tasks?start=2024-02-26&end=2024-03-03&extra=yes', 'unexpected parameter'],
+  ])('GET %s rejects a %s task range', async path => {
+    const res = await request(app).get(path)
+    expect(res.status).toBe(400)
+    expect(res.body.error).toBe('Validation failed')
+  })
+
+  it.each([
+    ['not-a-date', '2024-03-03', 'malformed start'],
+    ['', '2024-03-03', 'empty start'],
+    ['2024-13-01', '2024-03-03', 'out-of-range start month'],
+    ['2024-02-26', 'not-a-date', 'malformed end'],
+    ['2024-02-26', '', 'empty end'],
+    ['2024-02-26', '2024-13-03', 'out-of-range end month'],
+    ['9999-12-26', '9999-12-31', 'range beyond the representable upper date'],
+  ])('GET /api/tasks rejects a %s start and %s end (%s) as a client error', async (start, end) => {
+    const res = await request(app).get(
+      `/api/tasks?start=${encodeURIComponent(start)}&end=${encodeURIComponent(end)}`,
+    )
+    expect(res.status).toBe(400)
+    expect(res.body.error).toBe('Validation failed')
+  })
+
+  it.each([
+    ['2024-02-26', '2024-03-03', 'leap-day week'],
+    ['2024-12-29', '2025-01-04', 'year boundary'],
+    ['9999-12-25', '9999-12-31', 'last representable ISO week'],
+  ])('GET /api/tasks accepts %s through %s (%s)', async (start, end) => {
+    const res = await request(app).get(`/api/tasks?start=${start}&end=${end}`)
+    expect(res.status).toBe(200)
+    expect(res.body).toEqual({ start, end, tasks: [], taskCounts: { projectTaskCounts: { default: 0 }, totalTaskCount: 0, projectActiveTaskCounts: { default: 0 }, totalActiveTaskCount: 0 } })
+  })
+
+  it('GET /api/bootstrap returns metadata and counts without task rows', async () => {
+    await request(app).post('/api/tasks').send(validTask)
+    const res = await request(app).get('/api/bootstrap')
+    expect(res.status).toBe(200)
+    expect(res.body).not.toHaveProperty('tasks')
+    expect(res.body.projects).toHaveLength(1)
+    expect(res.body.settings).toEqual({ weekStart: 6, calendar: 'gregorian' })
+    expect(res.body.properties).toEqual([])
+    expect(res.body.propertyValues).toEqual([])
+    expect(res.body.dayNotes).toEqual([])
+    expect(res.body.weekNotes).toEqual([])
+    expect(res.body.projectTaskCounts).toEqual({ default: 1 })
+    expect(res.body.totalTaskCount).toBe(1)
+  })
+
+  it('GET /api/task-counts reports authoritative counts after create, move, and delete', async () => {
+    const otherProject = await request(app).post('/api/projects').send({ name: 'Other', color: '#FFF' })
+    const created = await request(app).post('/api/tasks').send(validTask)
+    const initial = await request(app).get('/api/task-counts')
+    expect(initial.body).toEqual({ projectTaskCounts: { default: 1, [otherProject.body.id as string]: 0 }, totalTaskCount: 1, projectActiveTaskCounts: { default: 1, [otherProject.body.id as string]: 0 }, totalActiveTaskCount: 1 })
+
+    await request(app).put(`/api/tasks/${created.body.id}`).send({ projectId: otherProject.body.id })
+    const moved = await request(app).get('/api/task-counts')
+    expect(moved.body.projectTaskCounts).toEqual({ default: 0, [otherProject.body.id as string]: 1 })
+    expect(moved.body.totalTaskCount).toBe(1)
+
+    await request(app).delete(`/api/tasks/${created.body.id}`)
+    const deleted = await request(app).get('/api/task-counts')
+    expect(deleted.body.projectTaskCounts).toEqual({ default: 0, [otherProject.body.id as string]: 0 })
+    expect(deleted.body.totalTaskCount).toBe(0)
+  })
+
+  it('serves global non-cancelled badge counts including completed/skipped and off-range dates', async () => {
+    for (const status of ['active', 'completed', 'skipped', 'cancelled']) {
+      await request(app).post('/api/tasks').send({ ...validTask, title: status, status, date: '2030-01-01' })
+    }
+    for (const endpoint of ['/api/bootstrap', '/api/task-counts']) {
+      const response = await request(app).get(endpoint)
+      expect(response.status).toBe(200)
+      expect(response.body).toMatchObject({
+        projectTaskCounts: { default: 4 }, totalTaskCount: 4,
+        projectActiveTaskCounts: { default: 3 }, totalActiveTaskCount: 3,
+      })
+    }
+  })
+
+  it('keeps GET /api/state as a full-history compatibility endpoint', async () => {
+    await request(app).post('/api/tasks').send(validTask)
+    const res = await request(app).get('/api/state')
+    expect(res.status).toBe(200)
+    expect(res.body.tasks).toHaveLength(1)
+  })
+
   it('assigns server-owned order to active task creation and returns it in tasks and state', async () => {
     const first = await request(app).post('/api/tasks').send(validTask)
     const second = await request(app).post('/api/tasks').send({

@@ -1,7 +1,7 @@
 <script setup lang="ts">
-import { ref, computed, provide, defineAsyncComponent, onMounted, onUnmounted, watch } from 'vue'
+import { ref, computed, provide, defineAsyncComponent, onMounted, onUnmounted, watch, nextTick } from 'vue'
 import { provideDayActions } from './composables/useDayActions'
-import { api, setSuccessMessage } from './api'
+import { api, apiError, setSuccessMessage } from './api'
 import { useAuth } from './composables/useAuth'
 import { useTasks } from './composables/useTasks'
 import { TASK_DRAG_SESSION_KEY, useTaskDragSession } from './composables/useTaskDragSession'
@@ -27,7 +27,7 @@ import {
   saveManualCalendarOverride,
 } from './utils/calendarPreference'
 import { initialSidebarCollapsed } from './utils/layout'
-import type { Calendar, Language, Task, Project, Property, WeekStartDay } from './types'
+import type { Calendar, Language, Task, Project, Property, TaskDateRange, WeekStartDay, TaskEditorPayload, RecurrenceSourceIntent, RecurrenceTaskChanges } from './types'
 
 import Header from './components/Header.vue'
 import LoginPage from './components/LoginPage.vue'
@@ -40,6 +40,7 @@ import WeekNotes from './components/Notes/WeekNotes.vue'
 import ErrorBoundary from './components/ErrorBoundary.vue'
 import ErrorDisplay from './components/common/ErrorDisplay.vue'
 import SuccessDisplay from './components/common/SuccessDisplay.vue'
+import Modal from './components/common/Modal.vue'
 
 /**
  * Modals are loaded lazily — they're rarely open, so paying their
@@ -71,7 +72,7 @@ const ChangePasswordModal = defineAsyncComponent(
  *
  * Seeded with the frontend's default so the first paint uses the same
  * convention as the backend default; the server value (loaded via
- * `api.getState()`) overwrites it once the data arrives.
+ * `api.getBootstrap()`) overwrites it once the data arrives.
  */
 const weekStart = ref<WeekStartDay>(DEFAULT_WEEK_START)
 
@@ -106,14 +107,23 @@ const {
 const { todayISO } = useTodayISO()
 
 // `useProjects` / `useTasks` / `useProperties` / `useNotes` each expose a
-// `load*` function, but `App.vue` uses `api.getState()` for the initial
-// fetch (one round-trip instead of six) and then assigns directly into
-// the refs returned by the composables. The composables are still useful
-// here for the per-entity *mutations* (`addProject`, `updateTask`, etc.).
-const { projects, addProject, updateProject, deleteProject } = useProjects()
+// `load*` function, but `App.vue` uses `api.getBootstrap()` for metadata
+// and the task composable for bounded range reads. The composables own
+// per-entity mutations (`addProject`, `updateTask`, etc.).
+const { projects, addProject, updateProject } = useProjects()
 const {
   tasks,
+  selectedTasks,
   pendingTaskIds,
+  rangeStatus,
+  rangeError,
+  taskCounts,
+  setTaskCounts,
+  refreshTaskCounts,
+  selectRange,
+  retryRange,
+  reset: resetTasks,
+  detachProject,
   addTask,
   updateTask,
   toggleTaskStatus,
@@ -125,6 +135,11 @@ const {
   moveTask,
   moveTaskPriority,
   reorderTask,
+  enableRecurrence,
+  editRecurrence,
+  deleteRecurrence,
+  stopRecurrence,
+  addRecurringTask,
 } = useTasks()
 const {
   properties,
@@ -221,6 +236,15 @@ const movingTask = ref<Task | null>(null)
 
 const deleteModalOpen = ref<boolean>(false)
 const deleteMessage = ref<string>('')
+const deletingRecurringTask = ref<Task | null>(null)
+const deleteContext = ref(0)
+const deleteBusy = ref(false)
+const deleteFailed = ref(false)
+const stopTask = ref<Task | null>(null)
+const stopBusy = ref(false)
+const stopFailed = ref(false)
+const pendingRecurringCreate = ref<{ operationId: string; intent: RecurrenceSourceIntent } | null>(null)
+let taskEditorIntent = 0
 
 const changePasswordModalOpen = ref<boolean>(false)
 
@@ -237,6 +261,7 @@ const isAnyModalOpen = computed<boolean>(
     propertyModalOpen.value ||
     moveModalOpen.value ||
     deleteModalOpen.value ||
+    Boolean(stopTask.value) ||
     changePasswordModalOpen.value,
 )
 /**
@@ -244,7 +269,9 @@ const isAnyModalOpen = computed<boolean>(
  * closure rather than a discriminated union because both delete paths
  * (project / property) are simple side-effect sequences.
  */
-let pendingDelete: (() => Promise<void>) | null = null
+let pendingDelete: ((future: boolean) => Promise<void>) | null = null
+// Count refreshes belong to the editor/action that requested them.
+let deleteIntent = 0
 
 /* ------------------------------------------------------------------ */
 /* Derived state                                                         */
@@ -346,7 +373,7 @@ const dayHeaderInfo = computed<DayHeaderInfo>(() => {
  */
 const daySummary = computed(() => {
   const counts = { active: 0, completed: 0, skipped: 0, cancelled: 0 }
-  for (const t of tasks.value) {
+  for (const t of selectedTasks.value) {
     if (t.date !== currentDay.value) continue
     if (t.status === 'completed') counts.completed++
     else if (t.status === 'skipped') counts.skipped++
@@ -387,8 +414,15 @@ const currentDayNote = computed<string>(
  * Open day view for a date. Called from `WeekView`'s `open-day`
  * emit (a user clicked a column header).
  */
-function openDayView(date: string): void {
+function selectDay(date: string): void {
   currentDay.value = date
+  currentWeekStart.value = toLocalISODate(
+    getWeekStart(fromLocalISODate(date), weekStart.value),
+  )
+}
+
+function openDayView(date: string): void {
+  selectDay(date)
   viewMode.value = 'day'
 }
 
@@ -418,7 +452,7 @@ function closeDayView(): void {
 function navigateDay(dir: number): void {
   const d = fromLocalISODate(currentDay.value)
   d.setDate(d.getDate() + dir)
-  currentDay.value = toLocalISODate(d)
+  selectDay(toLocalISODate(d))
 }
 
 /**
@@ -427,7 +461,7 @@ function navigateDay(dir: number): void {
  * picker path.
  */
 function jumpToDay(date: string): void {
-  currentDay.value = date
+  selectDay(date)
 }
 
 /**
@@ -438,7 +472,7 @@ function jumpToDay(date: string): void {
  * watcher is not).
  */
 function goToDayToday(): void {
-  currentDay.value = toLocalISODate(new Date())
+  selectDay(toLocalISODate(new Date()))
   goToTodayTrigger.value++
 }
 
@@ -512,12 +546,35 @@ function closeSidebar(): void {
  * fire-and-forget — a failed write leaves the local setting in place
  * and surfaces the error through `apiError` (handled in `api.ts`).
  */
+watch(weekStart, () => {
+  if (dataLoaded.value && viewMode.value === 'day') {
+    currentWeekStart.value = toLocalISODate(
+      getWeekStart(fromLocalISODate(currentDay.value), weekStart.value),
+    )
+  }
+})
+
+/** Update the requested task range immediately when week navigation changes. */
+function taskRangeForWeek(week: string): TaskDateRange {
+  const end = fromLocalISODate(week)
+  end.setDate(end.getDate() + 6)
+  return { start: week, end: toLocalISODate(end) }
+}
+
+watch([dataLoaded, currentWeekStart], ([loaded]) => {
+  if (loaded) void selectRange(taskRangeForWeek(currentWeekStart.value))
+})
+
+/** Persist a new start-of-week setting and reflect it locally so the
+ *  visible week/day remains anchored to the selected destination. */
 async function changeWeekStart(day: WeekStartDay): Promise<void> {
+  const generation = bootstrapRequest
   const previous = weekStart.value
   weekStart.value = day
   try {
     await api.updateSettings({ weekStart: day, calendar: calendar.value })
   } catch {
+    if (generation !== bootstrapRequest || !auth.isAuthenticated) return
     // `api.ts` already populated `apiError`. Revert the local setting
     // so the UI matches what's on disk on the next reload.
     weekStart.value = previous
@@ -546,6 +603,7 @@ async function changeLanguage(next: Language): Promise<void> {
 }
 
 async function changeCalendar(c: Calendar): Promise<void> {
+  const generation = bootstrapRequest
   const previousCalendar = calendar.value
   const previousOverride = manualCalendarOverride.value
   calendar.value = c
@@ -554,6 +612,7 @@ async function changeCalendar(c: Calendar): Promise<void> {
   try {
     await api.updateSettings({ weekStart: weekStart.value, calendar: c })
   } catch {
+    if (generation !== bootstrapRequest || !auth.isAuthenticated) return
     // Roll back both persisted and in-memory manual choice with the displayed value.
     calendar.value = previousCalendar
     manualCalendarOverride.value = previousOverride
@@ -567,6 +626,8 @@ async function changeCalendar(c: Calendar): Promise<void> {
 /* ------------------------------------------------------------------ */
 
 function openTaskModal(date: string, task?: Task): void {
+  ++taskEditorIntent
+  pendingRecurringCreate.value = null
   taskModalDate.value = date
   editingTask.value = task ?? null
   taskModalInitialTitle.value = ''
@@ -575,6 +636,8 @@ function openTaskModal(date: string, task?: Task): void {
 }
 
 function openTaskModalWithDraft(date: string, title: string, projectId: string): void {
+  ++taskEditorIntent
+  pendingRecurringCreate.value = null
   taskModalDate.value = date
   editingTask.value = null
   taskModalInitialTitle.value = title
@@ -604,32 +667,81 @@ async function handleDayViewQuickAdd(payload: { title: string; date: string; pro
   }
 }
 
-async function saveTask(payload: {
-  id?: string
-  title: string
-  description: string
-  notes: string
-  projectId: string
-  date: string
-}): Promise<void> {
-  if (payload.id) {
-    await updateTask(payload.id, {
-      title: payload.title,
-      description: payload.description,
-      notes: payload.notes,
-      projectId: payload.projectId,
-      date: payload.date,
-    })
-  } else {
-    await addTask({
-      title: payload.title,
-      description: payload.description,
-      notes: payload.notes,
-      projectId: payload.projectId,
-      date: payload.date,
-    })
-  }
+function closeTaskModal(): void {
+  ++taskEditorIntent
+  pendingRecurringCreate.value = null
+  stopTask.value = null
   taskModalOpen.value = false
+}
+
+async function saveTask(payload: TaskEditorPayload): Promise<void> {
+  const intent = taskEditorIntent
+  const generation = bootstrapRequest
+  const isCurrent = (): boolean => intent === taskEditorIntent && generation === bootstrapRequest
+  const data = { title: payload.title, description: payload.description, notes: payload.notes, projectId: payload.projectId, date: payload.date }
+  if (pendingRecurringCreate.value) {
+    const pending = pendingRecurringCreate.value
+    await addRecurringTask(pending.operationId, pending.intent)
+  } else if (payload.id) {
+    const original = editingTask.value
+    // Recovery may discover a conversion whose response was lost. Reuse that
+    // source instead of converting it again or creating another task.
+    const current = tasks.value.find(task => task.id === payload.id) ?? original
+    if (current?.recurrence) {
+      const changes: RecurrenceTaskChanges = {}
+      if (data.title !== original?.title) changes.title = data.title
+      if (data.description !== original?.description) changes.description = data.description
+      if (data.projectId !== original?.projectId) changes.projectId = data.projectId
+      if (data.notes !== original?.notes) changes.notes = data.notes
+      const scope = payload.scope ?? 'future'
+      const originalRule = original?.recurrence?.followingRule ?? original?.recurrence?.rule
+      const ruleChanged = payload.rule && (
+        payload.rule.kind !== originalRule?.kind
+        || (payload.rule.kind === 'weekly' && (originalRule?.kind !== 'weekly' || payload.rule.weekday !== originalRule.weekday))
+        || (payload.rule.kind === 'monthly' && (originalRule?.kind !== 'monthly' || payload.rule.day !== originalRule.day))
+      )
+      await editRecurrence(payload.id, scope === 'future'
+        ? { scope, changes, ...(ruleChanged ? { rule: payload.rule } : {}) }
+        : { scope, changes })
+    } else {
+      await updateTask(payload.id, data)
+      if (!isCurrent()) return
+      if (payload.rule) await enableRecurrence(payload.id, { rule: payload.rule, localEnableDate: toLocalISODate(new Date()) })
+    }
+  } else if (payload.rule) {
+    const pending = {
+      operationId: crypto.randomUUID(),
+      intent: { task: { ...data }, recurrence: { rule: { ...payload.rule }, localEnableDate: toLocalISODate(new Date()) } },
+    }
+    pendingRecurringCreate.value = pending
+    await addRecurringTask(pending.operationId, pending.intent)
+  } else {
+    await addTask(data)
+  }
+  if (isCurrent()) closeTaskModal()
+}
+
+function requestStopRecurrence(): void {
+  if (!editingTask.value?.recurrence) return
+  stopTask.value = editingTask.value
+  stopFailed.value = false
+}
+
+async function confirmStopRecurrence(): Promise<void> {
+  const task = stopTask.value
+  if (!task || stopBusy.value) return
+  const intent = taskEditorIntent
+  const generation = bootstrapRequest
+  stopBusy.value = true
+  stopFailed.value = false
+  try {
+    await stopRecurrence(task)
+    if (intent === taskEditorIntent && generation === bootstrapRequest) stopTask.value = null
+  } catch {
+    if (intent === taskEditorIntent && generation === bootstrapRequest) stopFailed.value = true
+  } finally {
+    if (generation === bootstrapRequest) stopBusy.value = false
+  }
 }
 
 function handleEditTask(task: Task): void {
@@ -637,6 +749,7 @@ function handleEditTask(task: Task): void {
 }
 
 function handleMoveTask(task: Task): void {
+  if (task.recurrence) return
   movingTask.value = task
   moveModalOpen.value = true
 }
@@ -778,8 +891,14 @@ async function updateWeekNote(_weekStart: string, note: string): Promise<void> {
 /* ------------------------------------------------------------------ */
 
 function openProjectModal(project?: Project): void {
+  ++deleteIntent
   editingProject.value = project ?? null
   projectModalOpen.value = true
+}
+
+function closeProjectModal(): void {
+  ++deleteIntent
+  projectModalOpen.value = false
 }
 
 async function saveProject(payload: {
@@ -792,16 +911,35 @@ async function saveProject(payload: {
   } else {
     await addProject({ name: payload.name, color: payload.color })
   }
-  projectModalOpen.value = false
+  closeProjectModal()
 }
 
-function confirmDeleteProject(project: Project): void {
-  const taskCount = tasks.value.filter(t => t.projectId === project.id).length
-  deleteMessage.value = formatDeleteProject(project.name, taskCount)
-  pendingDelete = async () => {
-    await deleteProject(project, tasks.value)
+async function confirmDeleteProject(project: Project): Promise<void> {
+  const generation = bootstrapRequest
+  const intent = ++deleteIntent
+  const isCurrentIntent = (): boolean => intent === deleteIntent && generation === bootstrapRequest && auth.isAuthenticated
+  if (taskCounts.value?.projectTaskCounts[project.id] === undefined) {
+    try {
+      await refreshTaskCounts()
+    } catch {
+      if (!isCurrentIntent()) return
+      apiError.value = 'Could not refresh task counts. Try again.'
+      return
+    }
   }
-  projectModalOpen.value = false
+  if (!isCurrentIntent()) return
+  const count = taskCounts.value?.projectTaskCounts[project.id]
+  if (count === undefined) {
+    apiError.value = 'Could not refresh task counts. Try again.'
+    return
+  }
+  resetDeleteContext()
+  deleteMessage.value = formatDeleteProject(project.name, count)
+  pendingDelete = async () => {
+    await detachProject(project.id, async () => { await api.deleteProject(project.id) })
+    projects.value = projects.value.filter(item => item.id !== project.id)
+  }
+  closeProjectModal()
   deleteModalOpen.value = true
 }
 
@@ -828,6 +966,8 @@ async function saveProperty(payload: {
 }
 
 function confirmDeleteProperty(property: Property): void {
+  ++deleteIntent
+  resetDeleteContext()
   deleteMessage.value = formatDeleteProperty(property.name)
   pendingDelete = async () => {
     await deleteProperty(property)
@@ -837,24 +977,48 @@ function confirmDeleteProperty(property: Property): void {
 }
 
 function requestDeleteTask(task: Task): void {
+  ++deleteIntent
+  resetDeleteContext()
+  deletingRecurringTask.value = task.recurrence ? task : null
   deleteMessage.value = formatDeleteTask(task.title)
-  pendingDelete = async () => {
-    await deleteTask(task)
+  pendingDelete = async future => {
+    if (task.recurrence) await deleteRecurrence(task, { scope: future ? 'future' : 'occurrence' })
+    else await deleteTask(task)
   }
   deleteModalOpen.value = true
 }
 
 function cancelDelete(): void {
+  if (deleteBusy.value) return
+  ++deleteIntent
   pendingDelete = null
   deleteModalOpen.value = false
 }
 
-async function executeDelete(): Promise<void> {
-  if (pendingDelete) {
-    await pendingDelete()
-    pendingDelete = null
+function resetDeleteContext(): void {
+  ++deleteContext.value
+  deletingRecurringTask.value = null
+  deleteFailed.value = false
+}
+
+async function executeDelete(future = false): Promise<void> {
+  const action = pendingDelete
+  if (!action || deleteBusy.value) return
+  const intent = deleteIntent
+  const generation = bootstrapRequest
+  deleteBusy.value = true
+  deleteFailed.value = false
+  try {
+    await action(future)
+    if (intent === deleteIntent && generation === bootstrapRequest) {
+      pendingDelete = null
+      deleteModalOpen.value = false
+    }
+  } catch {
+    if (intent === deleteIntent && generation === bootstrapRequest) deleteFailed.value = true
+  } finally {
+    if (generation === bootstrapRequest) deleteBusy.value = false
   }
-  deleteModalOpen.value = false
 }
 
 /* ------------------------------------------------------------------ */
@@ -894,85 +1058,123 @@ function scheduleIdle(task: () => void): void {
 /* Initial data load (triggered after auth resolves)                     */
 /* ------------------------------------------------------------------ */
 
-/**
- * Fetch the full app state. Called once, after `isAuthenticated` flips
- * to `true`. Uses the same one-round-trip `api.getState()` pattern as
- * before; the `dataLoaded` guard prevents re-runs on session expiry /
- * re-login cycles.
- */
+let bootstrapRequest = 0
+let bootstrapController: AbortController | null = null
+
+function isCurrentBootstrap(request: number, controller: AbortController): boolean {
+  return request === bootstrapRequest && !controller.signal.aborted && auth.isAuthenticated
+}
+
+function resetAuthenticatedData(): void {
+  closeTaskModal()
+  stopBusy.value = false
+  stopFailed.value = false
+  deleteBusy.value = false
+  deleteFailed.value = false
+  ++deleteIntent
+  pendingDelete = null
+  deleteModalOpen.value = false
+  ++bootstrapRequest
+  bootstrapController?.abort()
+  bootstrapController = null
+  resetTasks()
+  projects.value = []
+  properties.value = []
+  propertyValues.value = []
+  dayNotes.value = []
+  weekNotes.value = []
+  dataLoaded.value = false
+  dataLoading.value = false
+  loadError.value = null
+}
+
+/** Fetch metadata first, then let the selected-range watcher load only the visible week. */
 async function loadData(): Promise<void> {
+  bootstrapController?.abort()
+  const controller = new AbortController()
+  bootstrapController = controller
+  const request = ++bootstrapRequest
+  resetTasks()
   dataLoading.value = true
   loadError.value = null
   try {
-    const state = await api.getState()
-    projects.value = state.projects
-    tasks.value = state.tasks
-    properties.value = state.properties
-    propertyValues.value = state.propertyValues
-    dayNotes.value = state.dayNotes
-    weekNotes.value = state.weekNotes
-    // Adopt the persisted week-start. The composable's `watch` on
-    // `weekStart` will re-anchor `currentWeekStart` automatically.
-    weekStart.value = state.settings.weekStart
+    const state = await api.getBootstrap(controller.signal)
+    if (!isCurrentBootstrap(request, controller)) return
+
     const resolvedCalendar = resolveCalendarForLanguage(language.value, manualCalendarOverride.value)
-    calendar.value = resolvedCalendar
     if (state.settings.calendar !== resolvedCalendar) {
       try {
-        await api.updateSettings({ weekStart: weekStart.value, calendar: resolvedCalendar })
+        await api.updateSettings({ weekStart: state.settings.weekStart, calendar: resolvedCalendar })
       } catch {
         // Locale-derived calendar remains active even if server sync fails.
       }
+      if (!isCurrentBootstrap(request, controller)) return
     }
 
-    // Seed an empty board with a default project so the user has
-    // somewhere to attach the first task.
-    if (projects.value.length === 0) {
+    let loadedProjects = state.projects
+    if (loadedProjects.length === 0) {
       const project = await api.createProject({
         id: '',
         name: t('General'),
         color: '#E74C3C',
       })
-      projects.value.push(project)
+      if (!isCurrentBootstrap(request, controller)) return
+      loadedProjects = [project]
+    }
+
+    if (!isCurrentBootstrap(request, controller)) return
+    projects.value = loadedProjects
+    properties.value = state.properties
+    propertyValues.value = state.propertyValues
+    dayNotes.value = state.dayNotes
+    weekNotes.value = state.weekNotes
+    weekStart.value = state.settings.weekStart
+    calendar.value = resolvedCalendar
+    setTaskCounts({
+      totalTaskCount: state.totalTaskCount,
+      projectTaskCounts: state.projectTaskCounts,
+      projectActiveTaskCounts: state.projectActiveTaskCounts,
+      totalActiveTaskCount: state.totalActiveTaskCount,
+    })
+    await nextTick()
+    if (!isCurrentBootstrap(request, controller)) return
+    if (viewMode.value === 'day') {
+      currentWeekStart.value = toLocalISODate(
+        getWeekStart(fromLocalISODate(currentDay.value), weekStart.value),
+      )
     }
     dataLoaded.value = true
-  } catch (err) {
+  } catch (err: unknown) {
+    if (!isCurrentBootstrap(request, controller)) return
     loadError.value = translateText('Could not load planner')
     dataLoaded.value = false
-    // `api.ts` already sets `apiError`; we just log for devtools.
+    // `api.ts` already sets `apiError`; keep the diagnostic for devtools.
     // eslint-disable-next-line no-console
     console.error('Failed to load data:', err)
   } finally {
-    dataLoading.value = false
-    // Wait until after the first paint to start pulling the
-    // `WeekSummary` chunk — keeps the initial render from competing
-    // with the chunk download.
-    if (!loadError.value) {
-      scheduleIdle(() => {
-        showWeekSummary.value = true
-      })
+    if (request === bootstrapRequest) {
+      dataLoading.value = false
+      if (!loadError.value) {
+        scheduleIdle(() => {
+          showWeekSummary.value = true
+        })
+      }
     }
   }
 }
 
-/**
- * Retry loading the board data after a failed load.
- * Resets the `dataLoaded` guard and initiates a new fetch.
- */
 async function retryLoad(): Promise<void> {
-  dataLoaded.value = false
   await loadData()
 }
 
-/**
- * Watch `isAuthenticated` and kick off the data fetch once the user
- * is authenticated. `dataLoaded` is set **before** the async work
- * so rapid auth flips don't trigger duplicate loads.
- */
 watch(
   () => auth.isAuthenticated,
-  async (isAuth) => {
-    if (isAuth && !dataLoaded.value) {
-      dataLoaded.value = true
+  async (isAuth, wasAuth) => {
+    if (!isAuth) {
+      if (wasAuth || dataLoaded.value || dataLoading.value) resetAuthenticatedData()
+      return
+    }
+    if (!dataLoaded.value && !dataLoading.value) {
       await loadData()
     }
   },
@@ -1087,6 +1289,8 @@ function handlePasswordChanged(): void {
           :projects="projects"
           :properties="properties"
           :tasks="tasks"
+          :project-active-task-counts="taskCounts?.projectActiveTaskCounts ?? null"
+          :total-active-task-count="taskCounts?.totalActiveTaskCount ?? null"
           :selected-project="selectedProject"
           :weekly-property-sums="weeklyPropertySums"
           :theme="theme"
@@ -1135,41 +1339,63 @@ function handlePasswordChanged(): void {
             </button>
           </div>
 
-          <!--
-            `WeekNavigation` is only meaningful in week view; it's
-            hidden in day view because day view has its own header
-            (back button + prev/next-day chevrons).
-          -->
-          <WeekNavigation
-            v-if="viewMode === 'week'"
-            :week-display="weekDisplay"
-            :is-current-week="isCurrentWeek"
-            @prev-week="navigateWeek(-1)"
-            @next-week="navigateWeek(1)"
-          />
+          <template v-if="viewMode === 'week'">
+            <WeekNavigation
+              :week-display="weekDisplay"
+              :is-current-week="isCurrentWeek"
+              @prev-week="navigateWeek(-1)"
+              @next-week="navigateWeek(1)"
+            />
 
-          <WeekView
-            v-if="viewMode === 'week'"
-            :current-week-start="currentWeekStart"
-            :tasks="tasks"
-            :projects="projects"
-            :properties="properties"
-            :property-values="propertyValues"
-            :day-notes="dayNotes"
-            :selected-project="selectedProject"
-            :quick-add-last-project-id="quickAddLastProjectId"
-            :calendar="calendar"
-            :go-to-today-trigger="goToTodayTrigger"
-            :pending-task-ids="pendingTaskIds"
-          />
+            <WeekView
+              v-if="rangeStatus === 'ready'"
+              :current-week-start="currentWeekStart"
+              :tasks="selectedTasks"
+              :projects="projects"
+              :properties="properties"
+              :property-values="propertyValues"
+              :day-notes="dayNotes"
+              :selected-project="selectedProject"
+              :quick-add-last-project-id="quickAddLastProjectId"
+              :calendar="calendar"
+              :go-to-today-trigger="goToTodayTrigger"
+              :pending-task-ids="pendingTaskIds"
+            />
 
-          <!--
-            DayView is mounted only when in day view. It reuses the
-            same entity-event handlers as WeekView (add-task, edit-
-            task, etc.) so the data flow is identical; the
-            additional emits (back-to-week, prev-day, next-day,
-            navigate-day) drive App.vue's view-mode state.
-          -->
+            <template v-if="rangeStatus === 'ready'">
+              <WeekNotes
+                :week-start="currentWeekStart"
+                :initial-value="currentWeekNote"
+                @update="updateWeekNote"
+              />
+              <WeekSummary
+                v-if="showWeekSummary"
+                :tasks="selectedTasks"
+                :week-date-strings="weekDateStrings"
+                :properties="weeklyPropertySums"
+              />
+            </template>
+            <div
+              v-else-if="rangeStatus === 'error' && rangeError !== null"
+              class="range-state range-error"
+              role="alert"
+            >
+              <p>{{ t('Could not load tasks for this week.') }}</p>
+              <button type="button" class="btn btn-primary" @click="retryRange">
+                {{ t('Retry') }}
+              </button>
+            </div>
+            <div
+              v-else
+              class="range-state"
+              role="status"
+              aria-live="polite"
+              aria-busy="true"
+            >
+              <p>{{ t('Loading tasks…') }}</p>
+            </div>
+          </template>
+
           <DayView
             v-else
             ref="dayViewRef"
@@ -1177,7 +1403,7 @@ function handlePasswordChanged(): void {
             :date="currentDay"
             :day-num="dayHeaderInfo.dayNum"
             :day-num-jalali="dayHeaderInfo.dayNumJalali"
-            :tasks="tasks"
+            :tasks="selectedTasks"
             :projects="projectsMap"
             :properties="properties"
             :property-values="propertyValues"
@@ -1187,6 +1413,9 @@ function handlePasswordChanged(): void {
             :calendar="calendar"
             :summary="daySummary"
             :pending-task-ids="pendingTaskIds"
+            :range-status="rangeStatus"
+            :range-error="rangeError"
+            @retry-range="retryRange"
             @back-to-week="closeDayView"
             @prev-day="navigateDay(-1)"
             @next-day="navigateDay(1)"
@@ -1204,20 +1433,6 @@ function handlePasswordChanged(): void {
             @update-property-value="updatePropertyValue"
             @drop-task="onDropTask"
           />
-
-          <WeekNotes
-            v-if="viewMode === 'week'"
-            :week-start="currentWeekStart"
-            :initial-value="currentWeekNote"
-            @update="updateWeekNote"
-          />
-
-          <WeekSummary
-            v-if="viewMode === 'week' && showWeekSummary"
-            :tasks="tasks"
-            :week-date-strings="weekDateStrings"
-            :properties="weeklyPropertySums"
-          />
         </main>
       </div>
 
@@ -1229,8 +1444,10 @@ function handlePasswordChanged(): void {
         :calendar="calendar"
         :default-project-id="taskModalDefaultProjectId ?? (selectedProject !== 'all' ? selectedProject : '')"
         :initial-title="taskModalInitialTitle"
-        @close="taskModalOpen = false"
-        @save="saveTask"
+        :save="saveTask"
+        :retry-locked="Boolean(pendingRecurringCreate)"
+        @close="closeTaskModal"
+        @stop="requestStopRecurrence"
       />
 
       <TaskReasonModal
@@ -1244,7 +1461,7 @@ function handlePasswordChanged(): void {
       <ProjectModal
         :show="projectModalOpen"
         :project="editingProject"
-        @close="projectModalOpen = false"
+        @close="closeProjectModal"
         @save="saveProject"
         @delete="confirmDeleteProject"
       />
@@ -1268,9 +1485,22 @@ function handlePasswordChanged(): void {
       <DeleteConfirmModal
         :show="deleteModalOpen"
         :message="deleteMessage"
+        :recurring="Boolean(deletingRecurringTask)"
+        :context-key="deleteContext"
+        :busy="deleteBusy"
+        :failed="deleteFailed"
         @close="cancelDelete"
         @confirm="executeDelete"
       />
+
+      <Modal :show="Boolean(stopTask)" :title="t('Stop recurrence')" @close="!stopBusy && (stopTask = null)">
+        <p>{{ t('Keep this occurrence and remove all later occurrences?') }}</p>
+        <p v-if="stopFailed" role="alert">{{ t('Could not stop recurrence. Try again.') }}</p>
+        <div class="stop-actions" :aria-busy="stopBusy">
+          <button type="button" class="btn btn-secondary" :disabled="stopBusy" @click="stopTask = null">{{ t('Cancel') }}</button>
+          <button data-confirm-stop type="button" class="btn btn-danger" :disabled="stopBusy" @click="confirmStopRecurrence">{{ t('Stop after this occurrence') }}</button>
+        </div>
+      </Modal>
 
       <ChangePasswordModal
         :show="changePasswordModalOpen"
@@ -1285,6 +1515,8 @@ function handlePasswordChanged(): void {
 </template>
 
 <style scoped>
+.stop-actions { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: var(--space-3); margin-block-start: var(--space-5); }
+.stop-actions .btn { white-space: normal; }
 .priority-announcement {
   position: absolute;
   width: 1px;
@@ -1354,11 +1586,29 @@ function handlePasswordChanged(): void {
   color: var(--text-primary);
 }
 
+.range-state {
+  display: flex;
+  flex: 1;
+  min-height: 220px;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: var(--space-4);
+  padding: var(--space-4);
+  text-align: center;
+  color: var(--text-secondary);
+}
+
+.range-state p {
+  margin: 0;
+  color: var(--text-primary);
+}
+
 .project-filter-indicator {
   display: flex;
   align-items: center;
   justify-content: space-between;
-  gap: var(--space-3);
+  gap: var(--space-4);
   padding: var(--space-2) var(--space-4);
   margin-bottom: var(--space-4);
   background: var(--surface);

@@ -7,6 +7,43 @@ import { z } from 'zod';
 const HEX_COLOR = /^#([0-9A-F]{3}){1,2}$/i;
 const ISO_DATE = /^\d{4}-\d{2}-\d{2}$/;
 
+function isRealIsoDate(value: string): boolean {
+  if (!ISO_DATE.test(value)) return false;
+  const [yearText, monthText, dayText] = value.split('-');
+  const year = Number(yearText);
+  const month = Number(monthText);
+  const day = Number(dayText);
+  if (year < 1 || month < 1 || month > 12 || day < 1 || day > 31) return false;
+
+  const date = new Date(0);
+  date.setUTCHours(0, 0, 0, 0);
+  date.setUTCFullYear(year, month - 1, day);
+  return date.getUTCFullYear() === year
+    && date.getUTCMonth() === month - 1
+    && date.getUTCDate() === day;
+}
+
+const IsoDateSchema = z.string().refine(isRealIsoDate, 'Must be a real ISO date (YYYY-MM-DD)');
+
+/** Exactly one inclusive seven-day range, addressed with Gregorian ISO dates. */
+export const TaskDateRangeQuerySchema = z.object({
+  start: IsoDateSchema,
+  end: IsoDateSchema,
+}).strict().superRefine(({ start, end }, context) => {
+  // Zod runs this object refinement even when a field's `.refine()` has failed.
+  if (!isRealIsoDate(start) || !isRealIsoDate(end)) return;
+
+  const startTime = Date.parse(`${start}T00:00:00.000Z`);
+  const endTime = Date.parse(`${end}T00:00:00.000Z`);
+  if (endTime - startTime !== 6 * 24 * 60 * 60 * 1000) {
+    context.addIssue({
+      code: 'custom',
+      path: ['end'],
+      message: 'The inclusive task range must contain exactly seven dates',
+    });
+  }
+});
+
 // --- Projects ----------------------------------------------------------
 
 export const ProjectSchema = z.object({
@@ -163,3 +200,33 @@ export const ChangePasswordSchema = z.object({
   currentPassword: z.string().min(1, 'Current password is required'),
   newPassword: z.string().min(8, 'New password must be at least 8 characters'),
 });
+
+// Rule parameters are exclusive: generic task writes never accept linkage.
+export const RecurrenceRuleSchema = z.discriminatedUnion('kind', [
+  z.object({ kind: z.literal('daily') }).strict(),
+  z.object({ kind: z.literal('weekdays') }).strict(),
+  z.object({ kind: z.literal('weekly'), weekday: z.union([z.literal(0), z.literal(1), z.literal(2), z.literal(3), z.literal(4), z.literal(5), z.literal(6)]) }).strict(),
+  z.object({ kind: z.literal('monthly'), day: z.number().int().min(1).max(31) }).strict(),
+]);
+export const EnableRecurrenceSchema = z.object({
+  rule: RecurrenceRuleSchema,
+  localEnableDate: IsoDateSchema,
+}).strict();
+
+export const RecurrenceSourceIntentSchema = z.object({
+  task: TaskSchema.pick({ title: true, description: true, projectId: true, date: true, notes: true })
+    .extend({ date: IsoDateSchema }).strict(),
+  recurrence: EnableRecurrenceSchema,
+}).strict();
+
+const RecurrenceTaskChangesSchema = TaskSchema.pick({
+  title: true, description: true, projectId: true,
+  status: true, notes: true, sortOrder: true,
+}).partial().strict();
+
+export const EditRecurrenceSchema = z.discriminatedUnion('scope', [
+  z.object({ scope: z.literal('occurrence'), changes: RecurrenceTaskChangesSchema }).strict(),
+  z.object({ scope: z.literal('future'), changes: RecurrenceTaskChangesSchema, rule: RecurrenceRuleSchema.optional() }).strict(),
+]);
+export const DeleteRecurrenceSchema = z.object({ scope: z.enum(['occurrence', 'future']) }).strict();
+export const StopRecurrenceSchema = z.object({}).strict();

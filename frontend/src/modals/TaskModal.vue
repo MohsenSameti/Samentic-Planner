@@ -1,11 +1,12 @@
 <script setup lang="ts">
-import { ref, watch } from 'vue'
+import { computed, ref, watch } from 'vue'
 import Modal from '../components/common/Modal.vue'
 import JalaliDatePicker from '../components/common/JalaliDatePicker.vue'
-import type { Calendar, Task, Project } from '../types'
+import type { Calendar, Task, Project, RecurrenceRule, TaskEditorPayload } from '../types'
 import { useI18n } from '../composables/useI18n'
+import { formatDayTitle } from '../utils/date'
 
-const { t } = useI18n()
+const { language, t } = useI18n()
 
 const props = defineProps<{
   show: boolean
@@ -20,6 +21,8 @@ const props = defineProps<{
   defaultProjectId?: string
   /** Optional draft title pre-filled when expanding from inline quick-add. */
   initialTitle?: string
+  save?: (payload: TaskEditorPayload) => Promise<void>
+  retryLocked?: boolean
 }>()
 
 const emit = defineEmits<{
@@ -28,14 +31,8 @@ const emit = defineEmits<{
    * Emitted with the (possibly partial) task payload. The parent decides
    * whether to create or update based on whether `task` was set.
    */
-  (e: 'save', payload: {
-    id?: string
-    title: string
-    description: string
-    notes: string
-    projectId: string
-    date: string
-  }): void
+  (e: 'save', payload: TaskEditorPayload): void
+  (e: 'stop'): void
 }>()
 
 /**
@@ -73,16 +70,81 @@ watch(
   { immediate: true },
 )
 
-function onSubmit(): void {
-  if (!form.value.title.trim()) return
-  emit('save', {
+const scope = ref<'occurrence' | 'future'>('occurrence')
+const repeat = ref<'none' | RecurrenceRule['kind']>('none')
+const weekday = ref(0)
+const monthDay = ref(1)
+const saving = ref(false)
+const failed = ref(false)
+const scheduleDisabled = computed(() => Boolean(props.task?.recurrence) && scope.value !== 'future')
+const weekdays = ['Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday'] as const
+
+function resetRecurrence(): void {
+  const sourceDate = props.task?.date ?? props.date
+  const date = new Date(`${sourceDate}T12:00:00`)
+  const rule = props.task?.recurrence?.followingRule ?? props.task?.recurrence?.rule
+  scope.value = 'occurrence'
+  repeat.value = rule?.kind ?? 'none'
+  weekday.value = rule?.kind === 'weekly' ? rule.weekday : date.getDay()
+  monthDay.value = rule?.kind === 'monthly' ? rule.day : date.getDate()
+  failed.value = false
+}
+let editorGeneration = 0
+watch(() => [props.show, props.task, props.date] as const, () => {
+  ++editorGeneration
+  saving.value = false
+  failed.value = false
+  if (props.show) resetRecurrence()
+}, { immediate: true })
+// New-task defaults follow the chosen source date, never the display calendar.
+watch(() => form.value.date, value => {
+  if (props.task?.recurrence) return
+  const date = new Date(`${value}T12:00:00`)
+  weekday.value = date.getDay()
+  monthDay.value = date.getDate()
+})
+
+function ruleValue(): RecurrenceRule | undefined {
+  if (repeat.value === 'none' || scheduleDisabled.value) return undefined
+  if (repeat.value === 'weekly') {
+    const day = Number(weekday.value)
+    if (day !== 0 && day !== 1 && day !== 2 && day !== 3 && day !== 4 && day !== 5 && day !== 6) return undefined
+    return { kind: 'weekly', weekday: day }
+  }
+  if (repeat.value === 'monthly') {
+    const day = Number(monthDay.value)
+    if (!Number.isInteger(day) || day < 1 || day > 31) return undefined
+    return { kind: 'monthly', day }
+  }
+  return { kind: repeat.value }
+}
+
+function close(): void {
+  if (!saving.value) emit('close')
+}
+
+async function onSubmit(): Promise<void> {
+  if (!form.value.title.trim() || saving.value) return
+  const rule = ruleValue()
+  if (repeat.value !== 'none' && !scheduleDisabled.value && !rule) return
+  const payload: TaskEditorPayload = {
     id: props.task?.id,
-    title: form.value.title,
-    description: form.value.description,
-    notes: form.value.notes,
-    projectId: form.value.projectId,
-    date: form.value.date,
-  })
+    ...form.value,
+    date: props.task?.recurrence ? props.task.date : form.value.date,
+    ...(props.task?.recurrence ? { scope: scope.value } : {}),
+    ...(rule ? { rule } : {}),
+  }
+  if (!props.save) { emit('save', payload); return }
+  const generation = editorGeneration
+  saving.value = true
+  failed.value = false
+  try {
+    await props.save(payload)
+  } catch {
+    if (generation === editorGeneration) failed.value = true
+  } finally {
+    if (generation === editorGeneration) saving.value = false
+  }
 }
 
 /**
@@ -92,7 +154,7 @@ function onSubmit(): void {
  * we just receive the canonical Gregorian ISO and forward it.
  */
 function onPickDate(value: string): void {
-  form.value.date = value
+  if (!props.task?.recurrence) form.value.date = value
 }
 </script>
 
@@ -100,9 +162,10 @@ function onPickDate(value: string): void {
   <Modal
     :show="show"
     :title="task ? t('Edit Task') : t('Add Task')"
-    @close="emit('close')"
+    @close="close"
   >
-    <form @submit.prevent="onSubmit">
+    <form :aria-busy="saving" @submit.prevent="onSubmit">
+      <fieldset :disabled="saving || retryLocked" class="editor-fields">
       <div class="form-group">
         <label for="task-title">{{ t('Task') }}</label>
         <input
@@ -146,29 +209,74 @@ function onPickDate(value: string): void {
       <div class="form-group">
         <label id="task-date-label">{{ t('Date') }}</label>
         <JalaliDatePicker
-          v-if="calendar === 'jalali'"
+          v-if="calendar === 'jalali' && !task?.recurrence"
           :value="form.date"
           :aria-labelledby="'task-date-label'"
           @update="onPickDate"
+        />
+        <input
+          v-else-if="task?.recurrence && calendar === 'jalali'"
+          id="task-date"
+          :value="formatDayTitle(task.date, calendar, language)"
+          type="text"
+          disabled
+          aria-labelledby="task-date-label"
         />
         <input
           v-else
           id="task-date"
           v-model="form.date"
           type="date"
+          :disabled="Boolean(task?.recurrence)"
           required
           aria-labelledby="task-date-label"
         />
       </div>
+      <div class="form-group">
+        <label v-if="task?.recurrence" for="task-scope">{{ t('Edit scope') }}</label>
+        <select v-if="task?.recurrence" id="task-scope" v-model="scope">
+          <option value="occurrence">{{ t('This occurrence only') }}</option>
+          <option value="future">{{ t('This and future occurrences') }}</option>
+        </select>
+      </div>
+      <div class="form-group">
+        <label for="task-repeat">{{ t('Repeat') }}</label>
+        <select id="task-repeat" v-model="repeat" :disabled="scheduleDisabled">
+          <option v-if="!task?.recurrence" value="none">{{ t('Does not repeat') }}</option>
+          <option value="daily">{{ t('Daily') }}</option>
+          <option value="weekdays">{{ t('Weekdays (Monday–Friday)') }}</option>
+          <option value="weekly">{{ t('Weekly') }}</option>
+          <option value="monthly">{{ t('Monthly') }}</option>
+        </select>
+      </div>
+      <div v-if="repeat === 'weekly'" class="form-group">
+        <label for="task-repeat-weekday">{{ t('Repeat on weekday') }}</label>
+        <select id="task-repeat-weekday" v-model="weekday" :disabled="scheduleDisabled">
+          <option v-for="(day, index) in weekdays" :key="day" :value="index">{{ t(day) }}</option>
+        </select>
+      </div>
+      <div v-if="repeat === 'monthly'" class="form-group">
+        <label for="task-repeat-day">{{ t('Day of month (Gregorian)') }}</label>
+        <select id="task-repeat-day" v-model="monthDay" :disabled="scheduleDisabled">
+          <option v-for="day in 31" :key="day" :value="day">{{ day }}</option>
+        </select>
+        <p class="field-help">{{ t('Short months use the last day, then resume the selected day.') }}</p>
+      </div>
+      <button v-if="task?.recurrence" data-stop-recurrence type="button" class="btn btn-secondary" @click="emit('stop')">{{ t('Stop after this occurrence') }}</button>
+      </fieldset>
+      <p v-if="retryLocked" class="field-help" role="status">{{ t('Retry the original save to finish creating this recurring task.') }}</p>
+      <p v-if="failed" role="alert" class="field-help">{{ t('Could not save. Your changes are kept here. Try again.') }}</p>
       <div class="modal-actions">
-        <button type="button" class="btn btn-secondary" @click="emit('close')">{{ t('Cancel') }}</button>
-        <button type="submit" class="btn btn-primary">{{ t('Save') }}</button>
+        <button type="button" class="btn btn-secondary" :disabled="saving" @click="close">{{ t('Cancel') }}</button>
+        <button type="submit" class="btn btn-primary" :disabled="saving">{{ t('Save') }}</button>
       </div>
     </form>
   </Modal>
 </template>
 
 <style scoped>
+.editor-fields { border: 0; padding: 0; margin: 0; min-width: 0; }
+.form-group select { min-width: 0; max-width: 100%; }
 .form-group {
   margin-bottom: var(--space-4);
 }
@@ -225,9 +333,14 @@ function onPickDate(value: string): void {
 }
 
 .modal-actions {
+  position: sticky;
+  bottom: 0;
+  z-index: 1;
   display: flex;
   justify-content: flex-end;
   gap: var(--space-3);
   margin-top: var(--space-5);
+  padding-block: var(--space-3);
+  background: var(--surface);
 }
 </style>

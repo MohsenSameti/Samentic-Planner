@@ -50,6 +50,14 @@ const defaultProps = {
 }
 
 describe('Sidebar', () => {
+  it('uses authoritative global non-cancelled counts instead of cached tasks and hides unavailable counts', async () => {
+    const wrapper = mount(Sidebar, { props: defaultProps })
+    await wrapper.setProps({ projectActiveTaskCounts: { p1: 30, p2: 2 }, totalActiveTaskCount: 34 })
+    expect(wrapper.findAll('.project-count').map(item => item.text())).toEqual(['34', '30', '2'])
+    await wrapper.setProps({ projectActiveTaskCounts: null, totalActiveTaskCount: null })
+    expect(wrapper.find('.project-count').exists()).toBe(false)
+  })
+
   it('forwards language changes from settings', async () => {
     const wrapper = mount(Sidebar, { props: defaultProps })
     const languageSelect = wrapper.find('select[aria-label="Language"]')

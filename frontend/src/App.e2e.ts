@@ -1,3 +1,5 @@
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
 import { test, expect, openPlanner, openSidebar, closeSidebar } from './test/e2e'
 
 test('creates a project and persists a task through editing and completion', async ({ page }) => {
@@ -166,7 +168,7 @@ test('week chevrons reverse in Persian without reversing navigation', async ({ p
   await expect(weekDisplay).toHaveText(originalWeek)
 })
 
-test('navigation and dialogs remain usable at the configured viewport', async ({ page }) => {
+test('navigation and dialogs remain usable at the configured viewport', async ({ page }, testInfo) => {
   await openPlanner(page)
   await expect(page.getByRole('button', { name: 'Toggle menu' })).toBeInViewport()
   await expect(page.getByRole('button', { name: 'Today', exact: true })).toBeInViewport()
@@ -193,6 +195,10 @@ test('navigation and dialogs remain usable at the configured viewport', async ({
   await expect(dialog).toBeVisible()
   await expect(dialog.getByLabel('Task', { exact: true })).toBeInViewport()
   await expect(dialog.getByRole('button', { name: 'Save', exact: true })).toBeInViewport()
+  await testInfo.attach('task-editor-fit.png', {
+    body: await page.screenshot({ path: join(tmpdir(), `phase5-task-editor-fit-${testInfo.project.name}.png`) }),
+    contentType: 'image/png',
+  })
   const bounds = await dialog.boundingBox()
   expect(bounds).not.toBeNull()
   if (!bounds) throw new Error('Visible task dialog has no bounding box')
