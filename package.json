@@ -9,6 +9,7 @@
     "build": "cd backend && pnpm build && cd ../frontend && pnpm build",
     "start": "cd backend && pnpm start",
     "test": "pnpm test:backend && pnpm test:frontend",
+    "test:changed": "node scripts/test-changed.mjs",
     "test:backend": "cd backend && pnpm test",
     "test:frontend": "cd frontend && pnpm test",
     "test:watch": "cd frontend && pnpm test:watch",

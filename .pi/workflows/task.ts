@@ -52,7 +52,7 @@ function inspect(stage = '', checks = '', capture = false) {
 ${checks}
 ${capture ? snapshot : 'tree=$(git rev-parse HEAD^{tree}); index=$tree'}
 ${stage === 'verify' ? `before="$index:$tree"
-pnpm test >&2
+pnpm test:changed >&2
 pnpm build >&2
 ${gitFacts}
 ${checks}

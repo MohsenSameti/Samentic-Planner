@@ -6,6 +6,10 @@ Work test-first. `pnpm test` explicitly runs both Vitest suites; browser tests r
 ## Commands (repo root)
 
 - `pnpm test` — both suites
+- `pnpm test:changed` — only Vitest files affected by uncommitted changes
+- `pnpm test:changed --list` — show the selection without running it (a forwarded `--` is ignored, so `pnpm test:changed -- --list` also works)
+- `pnpm test:changed --files <path,path>` — simulate a changed-file list
+- `pnpm test:changed --base <git-ref>` — compare against a git ref instead of `HEAD`
 - `pnpm test:backend` / `pnpm test:frontend`
 - `pnpm test:watch` — frontend watch
 - `pnpm test:coverage` — v8, report-only, no thresholds
@@ -20,6 +24,26 @@ Single file/test:
 cd frontend && pnpm vitest run src/components/WeekView/TaskCard.spec.ts
 cd backend  && pnpm vitest run src/store.test.ts -t 'cascades deletes'
 ```
+
+## Changed-file test selection
+
+`pnpm test:changed` runs only the Vitest files affected by uncommitted changes
+(staged, unstaged and untracked). The task workflow uses it in the verify gate.
+It picks tests from the relative import graph, colocated tests, fixture-name
+matches, and the source-wide guard specs for frontend styles/timers. The import
+graph covers both sides, so a backend file imported by a frontend test selects
+that frontend test. A file that a test reads by path (`readFileSync` with a
+`process.cwd()` path or a relative path) is linked in the same graph, so
+editing it selects that test. A deleted source file selects the whole suite for
+its side, because the graph cannot link importers to a missing file. Backend
+packaging and database migration changes select the whole backend suite. Test
+configuration changes select the whole suite for that side. Root test
+configuration (`package.json`, `pnpm-lock.yaml`, `pnpm-workspace.yaml`) selects
+both suites in full. Docs-only changes run nothing and exit 0. Playwright
+`.e2e.ts` files are never selected.
+
+Use it for fast feedback after each increment. Run the full `pnpm test` after
+broad or shared changes, and before a release.
 
 ## Layout
 
@@ -166,5 +190,6 @@ Rules:
 - Tests are strictly typed; no implicit `any`.
 - New component ⇒ new `*.spec.ts` beside it.
 
-Before "done": `pnpm test` and `pnpm build` pass (verified output), no
-`.skip`/`.only`, UI checked at mobile/tablet/desktop.
+Before "done": `pnpm test:changed` (or full `pnpm test` for broad changes) and
+`pnpm build` pass (verified output), no `.skip`/`.only`, UI checked at
+mobile/tablet/desktop.
