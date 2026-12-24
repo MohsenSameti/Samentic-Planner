@@ -7,12 +7,20 @@ Work test-first. `pnpm test` explicitly runs both Vitest suites; browser tests r
 
 - `pnpm test` — both suites
 - `pnpm test:backend` / `pnpm test:frontend`
+- `pnpm test:backend:workers` / `pnpm test:frontend:workers` — same suites with Vitest `--maxWorkers=50%` (faster on multi-core hosts; isolation unchanged)
 - `pnpm test:watch` — frontend watch
 - `pnpm test:coverage` — v8, report-only, no thresholds
-- `pnpm test:e2e` — build, strict browser-test type check, then headless Chromium at three viewport sizes
+- `pnpm test:e2e` — build, strict browser-test type check, e2e argument-forwarding regression test, then headless Chromium at three viewport sizes
+- `pnpm test:e2e:desktop` — desktop project only (1440×900), using the existing build and without a rebuild or typecheck
+- `pnpm test:e2e:file` — run a Playwright file/path against the existing build, e.g. `pnpm test:e2e:file -- frontend/src/components/LoginPage.e2e.ts`
+- `pnpm test:e2e:grep` — run tests matching a name against the existing build, e.g. `pnpm test:e2e:grep -- 'recurrence'`
+- `pnpm test:e2e:workers` — full suite with 2 Playwright workers against the existing build; no rebuild or typecheck
+- `pnpm test:e2e:args` — standalone regression test for focused e2e argument forwarding (multi-word grep patterns, spaced paths); also runs as part of `pnpm test:e2e`
 - `pnpm test:e2e:system` — same suite using Chromium found on PATH (POSIX shell; trusted local testing only)
 - `pnpm test:e2e:typecheck` — type-check browser tests/configuration without launching a browser
 - `pnpm test:e2e:report` — open the last Playwright HTML report
+
+Focused e2e commands (`test:e2e:desktop`, `test:e2e:file`, `test:e2e:grep`, `test:e2e:workers`) use the existing build output and skip browser-test typechecking. After application or e2e source changes, run `pnpm build` first; run `pnpm test:e2e:typecheck` when browser-test types matter. `pnpm test:e2e` is the full command that builds, typechecks, runs the argument-forwarding regression test, and runs all three projects.
 
 Single file/test:
 
@@ -147,7 +155,7 @@ not browsing untrusted sites. The shortcut requires a POSIX-compatible shell, no
 The HTML report is in `playwright-report/`; per-test output is in `test-results/`.
 Failed tests retain a trace, screenshot, and backend log. These generated directories are ignored by Git.
 Use `pnpm test:e2e:report` to inspect failures. Treat artifacts as potentially sensitive (they may contain session data).
-Run `pnpm test`, `pnpm test:e2e`, and `pnpm build` before considering browser-test changes complete.
+Run `pnpm test`, `pnpm test:e2e` (including the argument-forwarding regression test), and `pnpm build` before considering browser-test changes complete.
 
 ## TDD
 

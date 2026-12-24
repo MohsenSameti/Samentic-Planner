@@ -10,13 +10,20 @@
     "start": "cd backend && pnpm start",
     "test": "pnpm test:backend && pnpm test:frontend",
     "test:backend": "cd backend && pnpm test",
+    "test:backend:workers": "cd backend && pnpm vitest run --maxWorkers=50%",
     "test:frontend": "cd frontend && pnpm test",
+    "test:frontend:workers": "cd frontend && pnpm vitest run --maxWorkers=50%",
     "test:watch": "cd frontend && pnpm test:watch",
     "test:coverage": "pnpm --recursive test:coverage",
-    "test:e2e": "pnpm build && pnpm test:e2e:typecheck && playwright test",
-    "test:e2e:system": "browser=$(command -v chromium-browser || command -v chromium) || { printf '%s\\n' 'Chromium not found: install chromium-browser or chromium on PATH.' >&2; exit 1; }; PLAYWRIGHT_BROWSERS_PATH=0 E2E_BROWSER_EXECUTABLE_PATH=\"$browser\" E2E_BROWSER_ARGS='[\"--no-sandbox\",\"--disable-dev-shm-usage\"]' pnpm test:e2e",
+    "test:e2e": "pnpm build && pnpm test:e2e:typecheck && node --test run-e2e.test.mts && playwright test",
+    "test:e2e:desktop": "pnpm exec playwright test --project=desktop",
+    "test:e2e:file": "node run-e2e.mts file",
+    "test:e2e:grep": "node run-e2e.mts grep",
+    "test:e2e:args": "node --test run-e2e.test.mts",
+    "test:e2e:workers": "pnpm exec playwright test --workers=2",
     "test:e2e:typecheck": "tsc -p tsconfig.e2e.json",
-    "test:e2e:report": "playwright show-report"
+    "test:e2e:report": "playwright show-report",
+    "test:e2e:system": "browser=$(command -v chromium-browser || command -v chromium) || { printf '%s\\n' 'Chromium not found: install chromium-browser or chromium on PATH.' >&2; exit 1; }; PLAYWRIGHT_BROWSERS_PATH=0 E2E_BROWSER_EXECUTABLE_PATH=\"$browser\" E2E_BROWSER_ARGS='[\"--no-sandbox\",\"--disable-dev-shm-usage\"]' pnpm test:e2e"
   },
   "devDependencies": {
     "@playwright/test": "^1.64.0",

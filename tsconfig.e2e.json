@@ -15,6 +15,8 @@
   "include": [
     "playwright.config.ts",
     "frontend/src/**/*.e2e.ts",
-    "frontend/src/test/e2e.ts"
+    "frontend/src/test/e2e.ts",
+    "run-e2e.mts",
+    "run-e2e.test.mts"
   ]
 }
